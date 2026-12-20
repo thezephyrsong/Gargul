@@ -390,6 +390,30 @@ function BoostedRolls:minBoostedRoll(points)
     return math.max(1, self:maxBoostedRoll(points) - 99);
 end
 
+--- Project a regular 1-100 roll onto the range a boosted roll with this many points would have rolled,
+--- following the boosted roll system and reserve threshold in use
+---
+---@param roll number A regular 1-100 roll
+---@param points number
+---@return number, number, number The projected roll, the lowest and the highest roll possible
+function BoostedRolls:projectRoll(roll, points)
+    local Systems = GL.Data.Constants.BoostedRollSystems;
+    local system = GL.Settings:get("BoostedRolls.system", Systems.INCREASED_BOTH);
+    local low = self:minBoostedRoll(points);
+    local high = self:maxBoostedRoll(points);
+    local projected;
+
+    if (system == Systems.FIXED) then
+        projected = high;
+    elseif (system == Systems.INCREASED_MAX) then
+        projected = math.ceil(roll * high / 100);
+    else
+        projected = roll + high - 100;
+    end
+
+    return math.max(low, math.min(high, projected)), low, high;
+end
+
 --- Detect boosted rolls.
 ---
 ---@param low number
@@ -606,7 +630,7 @@ end
 ---@param itemID number|string
 ---@param low number The minimum of the boosted roll
 ---@param high number The maximum of the boosted roll
----@return number|nil The points that were consumed, or nil if nothing was consumed
+---@return number|nil, table|nil The bonus points that were consumed and how they split up ({ item = number, shared = number, }), or nil if nothing was consumed
 function BoostedRolls:consumeSoftresBonus(playerName, itemID, low, high)
     if (not self:importedFromSoftres()) then
         return;
@@ -621,6 +645,12 @@ function BoostedRolls:consumeSoftresBonus(playerName, itemID, low, high)
     local normalizedName = self:normalizedName(playerName);
     local Details = self.MaterializedData.DetailsByPlayerName[normalizedName];
     itemID = tonumber(itemID);
+
+    -- Remember what's spent so it can be given back when the award is undone
+    local Consumed = {
+        item = Option.kind ~= "shared" and (Details.ItemBonuses[itemID] or 0) or 0,
+        shared = Option.kind ~= "item" and math.max(0, Details.points - SOFTRES_BASE_POINTS) or 0,
+    };
 
     if (Option.kind ~= "shared") then
         Details.ItemBonuses[itemID] = nil;
@@ -647,7 +677,47 @@ function BoostedRolls:consumeSoftresBonus(playerName, itemID, low, high)
         self:deletePoints(normalizedName);
     end
 
-    return math.max(0, Option.points - SOFTRES_BASE_POINTS);
+    return Consumed.item + Consumed.shared, Consumed;
+end
+
+--- Give back Softres bad luck protection that was consumed by an award (see consumeSoftresBonus)
+---
+---@param playerName string
+---@param itemID number|string
+---@param Consumed table { item = number, shared = number, }
+---@return boolean Whether anything was restored
+function BoostedRolls:restoreSoftresBonus(playerName, itemID, Consumed)
+    if (type(playerName) ~= "string"
+        or type(Consumed) ~= "table"
+        or not self:importedFromSoftres()
+    ) then
+        return false;
+    end
+
+    itemID = tonumber(itemID);
+    local itemBonus = itemID and self:toPoints(Consumed.item or 0) or 0;
+    local sharedBonus = self:toPoints(Consumed.shared or 0) or 0;
+
+    if (itemBonus <= 0 and sharedBonus <= 0) then
+        return false;
+    end
+
+    local normalizedName = self:normalizedName(playerName);
+    local Details = self.MaterializedData.DetailsByPlayerName[normalizedName];
+
+    -- The player is removed once every bonus is spent, so start over from the base points
+    DB.BoostedRolls.Points[normalizedName] = (Details and Details.points or SOFTRES_BASE_POINTS) + sharedBonus;
+
+    if (itemBonus > 0) then
+        DB.BoostedRolls.ItemBonuses = DB.BoostedRolls.ItemBonuses or {};
+        DB.BoostedRolls.ItemBonuses[normalizedName] = DB.BoostedRolls.ItemBonuses[normalizedName] or {};
+        DB.BoostedRolls.ItemBonuses[normalizedName][itemID] = itemBonus;
+    end
+
+    DB:set("BoostedRolls.MetaData.updatedAt", GetServerTime());
+    self:materializeData();
+
+    return true;
 end
 
 --- Set aliases

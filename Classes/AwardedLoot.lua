@@ -270,6 +270,30 @@ function AwardedLoot:addWinnerOnDate(winner, date, itemLink, announce)
     });
 end
 
+--- Give back what an award cost the winner: Softres bonuses are restored, regular boosted roll points are added back
+---
+---@param AwardEntry table
+---@return nil
+function AwardedLoot:refundBRCost(AwardEntry)
+    local softres = GL.BoostedRolls:importedFromSoftres();
+
+    if (type(AwardEntry.SoftresBonus) == "table") then
+        if (GL.BoostedRolls:restoreSoftresBonus(AwardEntry.awardedTo, AwardEntry.itemID, AwardEntry.SoftresBonus)) then
+            GL.Interface.BoostedRolls.Overview:refreshTable();
+        end
+
+        return;
+    end
+
+    -- Without a breakdown there's no telling which Softres bonus was spent
+    if (not softres
+        and AwardEntry.BRCost
+        and GL:higherThanZero(AwardEntry.BRCost)
+    ) then
+        GL.BoostedRolls:addPoints(AwardEntry.awardedTo, AwardEntry.BRCost);
+    end
+end
+
 --- Remove a winner for an item
 ---
 ---@param checksum string
@@ -293,8 +317,8 @@ function AwardedLoot:deleteWinner(checksum, adjustPoints, broadcast)
     local AwardEntry = GL.DB.AwardHistory[checksum];
 
     -- Refund BR cost
-    if (adjustPoints and AwardEntry.BRCost and GL:higherThanZero(AwardEntry.BRCost)) then
-        GL.BoostedRolls:addPoints(AwardEntry.awardedTo, AwardEntry.BRCost);
+    if (adjustPoints) then
+        self:refundBRCost(AwardEntry);
     end
 
     -- Remove the itemGUID from the list of recently awarded items
@@ -354,7 +378,15 @@ function AwardedLoot:editWinner(checksum, winner, announce)
     end
 
     -- Redistribute BR cost
-    if (AwardEntry.BRCost and GL:higherThanZero(AwardEntry.BRCost)) then
+    if (type(AwardEntry.SoftresBonus) == "table") then
+        -- The new winner didn't spend any Softres bonus, the original winner gets all of it back
+        self:refundBRCost(AwardEntry);
+        AwardEntry.BRCost = nil;
+        AwardEntry.SoftresBonus = nil;
+    elseif (not GL.BoostedRolls:importedFromSoftres()
+        and AwardEntry.BRCost
+        and GL:higherThanZero(AwardEntry.BRCost)
+    ) then
         GL.BoostedRolls:addPoints(AwardEntry.awardedTo, AwardEntry.BRCost);
         GL.BoostedRolls:subtractPoints(winner, AwardEntry.BRCost);
     end
@@ -475,6 +507,7 @@ function AwardedLoot:addWinner(winner, itemLink, announce, date, isOS, BRCost, g
     isOS = winner.isOS == true;
     itemLink = winner.itemLink;
     BRCost = winner.BRCost;
+    local SoftresBonus = type(winner.SoftresBonus) == "table" and winner.SoftresBonus or nil;
     RollBracket = winner.RollBracket;
     Rolls = winner.Rolls;
     local LootCouncilDetails = type(winner.LootCouncil) == "table" and winner.LootCouncil or nil;
@@ -623,6 +656,7 @@ function AwardedLoot:addWinner(winner, itemLink, announce, date, isOS, BRCost, g
         received = automaticallyAwarded or GL:playerNamesMatch(winner, GL.User.name) or GL:playerNamesMatch(winner, GL.User.fqn),
         winnerClass = Constants.UnitClasses[class],
         BRCost = tonumber(BRCost),
+        SoftresBonus = SoftresBonus,
         GDKPCost = tonumber(gdkpCost),
         GDKPSession = GL.GDKP.Session:activeSessionID() or nil,
         OS = isOS,
@@ -695,21 +729,16 @@ function AwardedLoot:addWinner(winner, itemLink, announce, date, isOS, BRCost, g
             awardMessage = awardMessage .. (L.CHAT[" (LC votes: %s)"]):format(AwardEntry.LCVotes or 0);
         end
 
-        if (AwardEntry.winningRollType and type(Rolls) == "table") then
-            for i = 1, #Rolls do
-                local Roll = Rolls[i];
-                if (GL:iEquals(Roll.classification, AwardEntry.winningRollType)
-                    and GL:playerNamesMatch(Roll.player, winner)
-                ) then
-                    awardMessage = awardMessage .. (" (%s: %s, %s-%s)"):format(
-                        Roll.classification,
-                        Roll.amount,
-                        Roll.min,
-                        Roll.max
-                    );
-                    break;
-                end
-            end
+        local WinningRoll = AwardEntry.winningRollType
+            and GL.RollOff:winningRoll(Rolls, AwardEntry.winningRollType, winner);
+
+        if (WinningRoll) then
+            awardMessage = awardMessage .. (L.CHAT[" (%s: %s, %s-%s)"]):format(
+                WinningRoll.classification,
+                WinningRoll.amount,
+                WinningRoll.min,
+                WinningRoll.max
+            );
         end
 
         -- Announce awarded item on RAID or RAID_WARNING

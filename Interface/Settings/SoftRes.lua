@@ -73,7 +73,7 @@ function SoftRes:draw(Parent)
         },
         {
             label = L["Apply to normal /roll"],
-            description = L["Automatically apply a player's item bad luck protection bonus to standard 1-100 rolls"],
+            description = L["Automatically apply a player's item bad luck protection bonus to standard 1-100 rolls, which then count as boosted rolls"],
             setting = "SoftRes.BadLuckProtection.applyToNormalRoll",
         },
     }, Parent);
