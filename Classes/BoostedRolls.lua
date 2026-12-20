@@ -647,7 +647,7 @@ function BoostedRolls:consumeSoftresBonus(playerName, itemID, low, high)
         self:deletePoints(normalizedName);
     end
 
-    return Option.points;
+    return math.max(0, Option.points - SOFTRES_BASE_POINTS);
 end
 
 --- Set aliases

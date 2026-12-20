@@ -695,6 +695,23 @@ function AwardedLoot:addWinner(winner, itemLink, announce, date, isOS, BRCost, g
             awardMessage = awardMessage .. (L.CHAT[" (LC votes: %s)"]):format(AwardEntry.LCVotes or 0);
         end
 
+        if (AwardEntry.winningRollType and type(Rolls) == "table") then
+            for i = 1, #Rolls do
+                local Roll = Rolls[i];
+                if (GL:iEquals(Roll.classification, AwardEntry.winningRollType)
+                    and GL:playerNamesMatch(Roll.player, winner)
+                ) then
+                    awardMessage = awardMessage .. (" (%s: %s, %s-%s)"):format(
+                        Roll.classification,
+                        Roll.amount,
+                        Roll.min,
+                        Roll.max
+                    );
+                    break;
+                end
+            end
+        end
+
         -- Announce awarded item on RAID or RAID_WARNING
         GL:sendChatMessage(
             self:appendPlusOnes(awardMessage, winner, awardedTo),

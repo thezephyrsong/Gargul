@@ -900,7 +900,7 @@ function RollOff:award(roller, itemLink, RollBracket, identicalRollDetected)
             if (GL:iEquals(Roll.classification, rollIdentifier)
                 and GL:playerNamesMatch(Roll.player, player)
             ) then
-                return GL.BoostedRolls:consumeSoftresBonus(player, GL:getItemIDFromLink(itemLink), Roll.min, Roll.max);
+                return GL.BoostedRolls:consumeSoftresBonus(player, GL:getItemIDFromLink(itemLink), Roll.min, Roll.max), Roll;
             end
         end
     end;
