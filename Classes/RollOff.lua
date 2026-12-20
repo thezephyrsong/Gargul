@@ -894,7 +894,7 @@ function RollOff:award(roller, itemLink, RollBracket, identicalRollDetected)
 
     -- The winner's boosted roll range tells which Softres bad luck protection they used
     local consumeSoftresBonus = function (player)
-        for i = #Rolls, 1, -1 do
+        for i = 1, #Rolls do
             local Roll = Rolls[i];
 
             if (GL:iEquals(Roll.classification, rollIdentifier)
