@@ -1163,6 +1163,33 @@ function RollOff:processRoll(message)
             return false;
         end)();
 
+        --- Auto-apply SoftRes per-item BLP bonus to normal 1-100 rolls
+        if (low == 1 and high == 100
+            and GL.Settings:get("SoftRes.BadLuckProtection.applyToNormalRoll", false)
+            and GL.BoostedRolls:enabled()
+            and GL.BoostedRolls:available()
+            and GL.BoostedRolls:importedFromSoftres()
+        ) then
+            for _, Option in ipairs(GL.BoostedRolls:softresRollOptions(rollerName, self.CurrentRollOff.itemID)) do
+                if (Option.kind == "item") then
+                    local bonus = Option.points - 100;
+                    roll = roll + bonus;
+                    low = GL.BoostedRolls:minBoostedRoll(Option.points);
+                    high = GL.BoostedRolls:maxBoostedRoll(Option.points);
+
+                    RollType = {
+                        [1] = GL.Settings:get("BoostedRolls.identifier", "BR"),
+                        [4] = GL.Settings:get("BoostedRolls.priority", 1),
+                    };
+
+                    GL:debug(("Applied SoftRes item BLP (+%d) to %s's 1-100 roll -> %d (%d-%d)"):format(
+                        bonus, rollerName, roll, low, high
+                    ));
+                    break;
+                end
+            end
+        end
+
         --- Check for boosted rolls
         if (not RollType
             and GL.BoostedRolls:enabled()

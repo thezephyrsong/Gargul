@@ -71,6 +71,11 @@ function SoftRes:draw(Parent)
             description = L["When the softres.it raid allows it, players can use their shared pool on items they didn't reserve"],
             setting = "SoftRes.BadLuckProtection.allowUnreserved",
         },
+        {
+            label = L["Apply to normal /roll"],
+            description = L["Automatically apply a player's item bad luck protection bonus to standard 1-100 rolls"],
+            setting = "SoftRes.BadLuckProtection.applyToNormalRoll",
+        },
     }, Parent);
 
     local HorizontalSpacer = GL.AceGUI:Create("SimpleGroup");

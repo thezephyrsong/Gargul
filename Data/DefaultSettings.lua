@@ -193,6 +193,7 @@ GL.Data.DefaultSettings = {
             allowCombined = true,
             allowUnreserved = true,
             importBonusRolls = true,
+			applyToNormalRoll = false,
         },
 
         announceInfoInChat = true,
