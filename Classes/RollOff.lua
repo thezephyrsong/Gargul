@@ -860,6 +860,27 @@ function RollOff:stop(CommMessage)
     return true;
 end
 
+--- Find the roll a player won with: their highest roll of the winning roll type (the earliest one on a tie)
+---
+---@param Rolls table
+---@param classification string The winning roll type, e.g. BR
+---@param player string
+---@return table|nil
+function RollOff:winningRoll(Rolls, classification, player)
+    local Winning;
+
+    for _, Roll in ipairs(type(Rolls) == "table" and Rolls or {}) do
+        if (GL:iEquals(Roll.classification, classification)
+            and GL:playerNamesMatch(Roll.player, player)
+            and (not Winning or (tonumber(Roll.amount) or 0) > (tonumber(Winning.amount) or 0))
+        ) then
+            Winning = Roll;
+        end
+    end
+
+    return Winning;
+end
+
 --- Award the item to one of the rollers
 ---
 ---@param roller string Name of the player
@@ -889,20 +910,19 @@ function RollOff:award(roller, itemLink, RollBracket, identicalRollDetected)
     local isBR = rollIdentifier == GL.Settings:get("BoostedRolls.identifier", "BR");
     local softresBR = isBR and GL.BoostedRolls:importedFromSoftres();
     local BRCost = (isBR and not softresBR) and GL.Settings:get("BoostedRolls.defaultCost", 0) or nil;
+    local SoftresBonus; -- What a Softres bonus roll consumed, so it can be restored when the award is undone
     local isOS, addPlusOne = GL:toboolean(RollBracket[5]), GL:toboolean(RollBracket[6]);
     local Rolls = type(RollOff.CurrentRollOff.Rolls) == "table" and GL:cloneTable(RollOff.CurrentRollOff.Rolls) or {};
 
     -- The winner's boosted roll range tells which Softres bad luck protection they used
     local consumeSoftresBonus = function (player)
-        for i = #Rolls, 1, -1 do
-            local Roll = Rolls[i];
+        local Roll = self:winningRoll(Rolls, rollIdentifier, player);
 
-            if (GL:iEquals(Roll.classification, rollIdentifier)
-                and GL:playerNamesMatch(Roll.player, player)
-            ) then
-                return GL.BoostedRolls:consumeSoftresBonus(player, GL:getItemIDFromLink(itemLink), Roll.min, Roll.max);
-            end
+        if (not Roll) then
+            return;
         end
+
+        return GL.BoostedRolls:consumeSoftresBonus(player, GL:getItemIDFromLink(itemLink), Roll.min, Roll.max);
     end;
 
     local identicalRollDetectedString = "";
@@ -919,7 +939,7 @@ function RollOff:award(roller, itemLink, RollBracket, identicalRollDetected)
         ) then
             -- A Softres bonus roll consumes whatever's left of the player's reservation bonus, no manual cost involved
             if (softresBR) then
-                BRCost = consumeSoftresBonus(roller);
+                BRCost, SoftresBonus = consumeSoftresBonus(roller);
             end
 
             -- Add a +1 if that's expected for this roll bracket
@@ -933,6 +953,7 @@ function RollOff:award(roller, itemLink, RollBracket, identicalRollDetected)
                 itemLink = itemLink,
                 isOS = isOS,
                 BRCost = BRCost,
+                SoftresBonus = SoftresBonus,
                 Rolls = Rolls,
                 RollBracket = RollBracket,
                 LootCouncil = GL.LootCouncil:awardDetails(roller),
@@ -982,7 +1003,7 @@ function RollOff:award(roller, itemLink, RollBracket, identicalRollDetected)
                 end
 
                 if (softresBR) then
-                    BRCost = consumeSoftresBonus(roller);
+                    BRCost, SoftresBonus = consumeSoftresBonus(roller);
 
                     if (BRCost) then
                         GL.Interface.BoostedRolls.Overview:refreshTable();
@@ -1005,6 +1026,7 @@ function RollOff:award(roller, itemLink, RollBracket, identicalRollDetected)
                     itemLink = itemLink,
                     isOS = isOS,
                     BRCost = BRCost,
+                    SoftresBonus = SoftresBonus,
                     Rolls = Rolls,
                     RollBracket = RollBracket,
                     LootCouncil = GL.LootCouncil:awardDetails(roller),
@@ -1054,7 +1076,7 @@ function RollOff:award(roller, itemLink, RollBracket, identicalRollDetected)
                 end
 
                 if (softresBR) then
-                    BRCost = consumeSoftresBonus(player);
+                    BRCost, SoftresBonus = consumeSoftresBonus(player);
 
                     if (BRCost) then
                         GL.Interface.BoostedRolls.Overview:refreshTable();
@@ -1077,6 +1099,7 @@ function RollOff:award(roller, itemLink, RollBracket, identicalRollDetected)
                     itemLink = itemLink,
                     isOS = isOS,
                     BRCost = BRCost,
+                    SoftresBonus = SoftresBonus,
                     Rolls = Rolls,
                     RollBracket = RollBracket,
                     LootCouncil = GL.LootCouncil:awardDetails(player),
@@ -1162,6 +1185,33 @@ function RollOff:processRoll(message)
 
             return false;
         end)();
+
+        --- Auto-apply SoftRes per-item BLP bonus to normal 1-100 rolls, except for offspec or +1 brackets since
+        --- the roll would become a BR roll and lose those flags
+        if (low == 1 and high == 100
+            and (not RollType or (not RollType[5] and not RollType[6]))
+            and GL.Settings:get("SoftRes.BadLuckProtection.applyToNormalRoll", false)
+            and GL.BoostedRolls:enabled()
+            and GL.BoostedRolls:available()
+            and GL.BoostedRolls:importedFromSoftres()
+        ) then
+            for _, Option in ipairs(GL.BoostedRolls:softresRollOptions(rollerName, self.CurrentRollOff.itemID)) do
+                if (Option.kind == "item") then
+                    local regularRoll = roll;
+                    roll, low, high = GL.BoostedRolls:projectRoll(roll, Option.points);
+
+                    RollType = {
+                        [1] = GL.Settings:get("BoostedRolls.identifier", "BR"),
+                        [4] = GL.Settings:get("BoostedRolls.priority", 1),
+                    };
+
+                    GL:debug(("Applied SoftRes item BLP to %s's 1-100 roll: %d -> %d (%d-%d)"):format(
+                        rollerName, regularRoll, roll, low, high
+                    ));
+                    break;
+                end
+            end
+        end
 
         --- Check for boosted rolls
         if (not RollType
