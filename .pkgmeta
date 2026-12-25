@@ -9,6 +9,12 @@ ignore:
 
 changelog-title: Gargul
 
+# Release notes come from CHANGELOG.md instead of the full git history, which is far too long
+# for a GitHub release body (limit is 125000 characters). Edit CHANGELOG.md before tagging a release.
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
 # Ship Gargul_ItemData as a second addon in the same zip (load-on-demand module).
 # Source is repo path Gargul_ItemData/; packager moves it to zip root as Gargul_ItemData.
 move-folders:
