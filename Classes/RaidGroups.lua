@@ -10,6 +10,8 @@ local _, GL = ...;
 GL.RaidGroups = GL.RaidGroups or {
     isVisible = false,
     rosterString = "",
+    fullRosterString = nil, -- Everything that was imported, before the group filter was applied
+    groupFilter = "",
     migrationInProgress = false,
     raidGroupsWindowIsActive = false,
     UIComponents = {
@@ -43,6 +45,8 @@ function RaidGroups:drawImporter()
     end
 
     self.isVisible = true;
+    self.groupFilter = "";
+    self.fullRosterString = nil;
     local Spacer;
 
     -- Create a container/parent frame
@@ -93,8 +97,7 @@ function RaidGroups:drawImporter()
             description = L["You can visit the wowhead comp tool using the URL down below. After creating your comp you can paste it here or in the large edit field of the Gargul group window"],
             hyperlink = wowheadURL,
             OnConfirm = function (value)
-                RaidGroupsBox:SetText(value);
-                self:normalizeInput(RaidGroupsBox, RaidGroupsBox:GetText());
+                self:storeRoster(self:normalizeInput(RaidGroupsBox, value));
 
                 return true;
             end,
@@ -133,6 +136,28 @@ function RaidGroups:drawImporter()
     end);
     Window:AddChild(WikiButton);
 
+    -- Only import some of the groups, e.g. 1-4 and 5-8 for two 20 man raids that share a 40 man signup
+    local GroupFilterLabel = AceGUI:Create("Label");
+    GroupFilterLabel:SetText(L["Groups:"]);
+    GroupFilterLabel:SetWidth(90);
+    Window:AddChild(GroupFilterLabel);
+
+    local GroupFilterBox = AceGUI:Create("EditBox");
+    GroupFilterBox:SetLabel("");
+    GroupFilterBox:SetWidth(90);
+    GroupFilterBox:DisableButton(true);
+    GroupFilterBox:SetText(self.groupFilter);
+    GroupFilterBox:SetCallback("OnTextChanged", function (Box)
+        self.groupFilter = Box:GetText();
+        self:refreshGroupFilter(RaidGroupsBox, true);
+    end);
+    GroupFilterBox:SetCallback("OnEnterPressed", function (Box)
+        self.groupFilter = Box:GetText();
+        self:refreshGroupFilter(RaidGroupsBox, false);
+    end);
+    Window:AddChild(GroupFilterBox);
+    GL.Interface:addTooltip(GroupFilterBox, L["Only import these groups from a Raid-Helper export or Wowhead link, for example 1-4 or 5-8. They're renumbered from 1. Leave empty to import every group"]);
+
     self.rosterString = not GL:empty(self.rosterString) and self.rosterString or GL.DB:get("Utility.RaidGroupsString", "");
 
     -- Edit box
@@ -147,9 +172,7 @@ function RaidGroups:drawImporter()
     Window:AddChild(RaidGroupsBox);
 
     RaidGroupsBox:SetCallback("OnTextChanged", function (EditBox, _, text)
-        local rosterString = self:normalizeInput(EditBox, text);
-        GL.DB:set("Utility.RaidGroupsString", rosterString);
-        self.rosterString = rosterString;
+        self:storeRoster(self:normalizeInput(EditBox, text));
     end);
 
     local OutputFrame = AceGUI:Create("SimpleGroup");
@@ -256,6 +279,168 @@ function RaidGroups:close()
     end
 end
 
+--- Remember the roster that's currently in the edit box
+---
+---@param rosterString string|nil
+---@return nil
+function RaidGroups:storeRoster(rosterString)
+    GL.DB:set("Utility.RaidGroupsString", rosterString);
+    self.rosterString = rosterString;
+end
+
+--- Turn a group filter like "5-8" or "1,3,5-6" into a sorted list of unique groups
+---
+---@param filter string|nil
+---@return table|nil, boolean The groups to keep (nil for no filter) and whether the filter was valid
+function RaidGroups:parseGroupFilter(filter)
+    filter = strtrim(tostring(filter or ""));
+
+    if (filter == "") then
+        return nil, true;
+    end
+
+    local Selected = {};
+    for part in filter:gmatch("[^,;]+") do
+        part = (part:gsub("%s+", ""));
+
+        local from, to = part:match("^(%d+)%-(%d+)$");
+        if (not from) then
+            from = part:match("^(%d+)$");
+            to = from;
+        end
+
+        from, to = tonumber(from), tonumber(to);
+
+        if (not from or not to or from < 1 or to > 8 or from > to) then
+            return nil, false;
+        end
+
+        for group = from, to do
+            Selected[group] = true;
+        end
+    end
+
+    local Groups = {};
+    for group = 1, 8 do
+        if (Selected[group]) then
+            tinsert(Groups, group);
+        end
+    end
+
+    if (not Groups[1]) then
+        return nil, false;
+    end
+
+    return Groups, true;
+end
+
+--- Keep only the given groups of a Gargul group csv and renumber them from 1, which turns
+--- groups 5-8 of a 40 man signup into groups 1-4 of a 20 man raid. Tanks (group 9) that are
+--- not in one of the kept groups are dropped as well.
+---
+---@param raidGroupCsv string
+---@param Groups table Sorted list of the groups to keep
+---@return string
+function RaidGroups:filterGroups(raidGroupCsv, Groups)
+    local NamesByGroup = {};
+    for line in raidGroupCsv:gmatch("[^\n]+") do
+        local Segments = GL:explode(line, ":");
+        local group = tonumber(Segments[1]);
+
+        if (group) then
+            NamesByGroup[group] = Segments[2] or "";
+        end
+    end
+
+    local Lines = {};
+    local KeptNames = {};
+    for newGroup, oldGroup in ipairs(Groups) do
+        local names = NamesByGroup[oldGroup] or "";
+
+        for _, playerName in pairs(GL:explode(names, ",")) do
+            if (not GL:empty(playerName)) then
+                KeptNames[GL:playerNameKey(playerName)] = true;
+            end
+        end
+
+        tinsert(Lines, newGroup .. ":" .. names);
+    end
+
+    if (NamesByGroup[9]) then
+        local Tanks = {};
+        for _, playerName in pairs(GL:explode(NamesByGroup[9], ",")) do
+            if (not GL:empty(playerName) and KeptNames[GL:playerNameKey(playerName)]) then
+                tinsert(Tanks, playerName);
+            end
+        end
+
+        tinsert(Lines, "9:" .. table.concat(Tanks, ","));
+    end
+
+    return table.concat(Lines, "\n");
+end
+
+--- Apply the group filter to a full roster
+---
+---@param raidGroupCsv string
+---@return string|nil The filtered roster, nil when the filter is invalid
+function RaidGroups:applyGroupFilter(raidGroupCsv)
+    local Groups, valid = self:parseGroupFilter(self.groupFilter);
+
+    if (not valid) then
+        return nil;
+    end
+
+    if (not Groups) then
+        return raidGroupCsv;
+    end
+
+    return self:filterGroups(raidGroupCsv, Groups);
+end
+
+--- Remember everything that was imported and return the part the group filter lets through.
+--- An invalid filter imports nothing, inviting 40 people instead of 20 is worse than an empty roster.
+---
+---@param raidGroupCsv string
+---@return string
+function RaidGroups:importRoster(raidGroupCsv)
+    self.fullRosterString = raidGroupCsv;
+
+    local rosterString = self:applyGroupFilter(raidGroupCsv);
+
+    if (not rosterString) then
+        GL:warning(L["Invalid groups, use something like 1-4 or 1,3,5-6"]);
+
+        return "";
+    end
+
+    return rosterString;
+end
+
+--- The group filter changed, apply it to the last import
+---
+---@param EditBox table
+---@param quiet boolean Don't complain about an invalid filter (it may still be half typed)
+---@return nil
+function RaidGroups:refreshGroupFilter(EditBox, quiet)
+    if (GL:empty(self.fullRosterString)) then
+        return;
+    end
+
+    local rosterString = self:applyGroupFilter(self.fullRosterString);
+
+    if (not rosterString) then
+        if (not quiet) then
+            GL:warning(L["Invalid groups, use something like 1-4 or 1,3,5-6"]);
+        end
+
+        return;
+    end
+
+    EditBox:SetText(rosterString);
+    self:storeRoster(rosterString);
+end
+
 --- A user can provide either a Gargul group CSV or a wowhead URL, but need to be normalized to the same CSV format
 --- Example wowhead link: https://tbc.wowhead.com/raid-composition#0xr000g;Zhorax;Gargul;;;;SomeWarrior
 ---
@@ -264,22 +449,63 @@ end
 ---@return string
 function RaidGroups:normalizeInput(EditBox, input)
     if (GL:empty(input)) then
+        self.fullRosterString = nil;
+
         return;
     end
 
     --- The user provided a wowhead URL
     if (GL:strContains(input, "/raid%-composition")) then -- Escape of - is required!
         input = self:normalizeWowheadInput(input);
+        input = self:importRoster(input);
 
     --- The user provided a non-Gargul format, most likely a raid helper export
     elseif (not GL:strContains(input, ":")) then
         input = self:normalizeRaidHelperInput(input);
+        input = self:importRoster(input);
+
+    --- The user is editing a Gargul roster by hand, the group filter no longer applies
+    else
+        self.fullRosterString = nil;
     end
 
     -- Update the editbox with the new format
     EditBox:SetText(input);
 
     return input;
+end
+
+--- Space separated lists can't tell \"Cline Gloomhaunt\" from 2 players. On Forever every player has
+--- a first and a last name so 2 words make 1 player. Placeholders (-) and \"Cline-Gloomhaunt\" stay as is.
+---
+---@param line string
+---@return table
+local function pairForeverNames(line)
+    local Words = {};
+    for word in line:gmatch("%S+") do
+        tinsert(Words, word);
+    end
+
+    local Names = {};
+    local index = 1;
+    while (index <= #Words) do
+        local word = Words[index];
+        local nextWord = Words[index + 1];
+
+        if (word == "-"
+            or not nextWord
+            or nextWord == "-"
+            or strfind(word, "-", 1, true)
+        ) then
+            tinsert(Names, word);
+            index = index + 1;
+        else
+            tinsert(Names, word .. " " .. nextWord);
+            index = index + 2;
+        end
+    end
+
+    return Names;
 end
 
 --- Transform the raid helper comp tool format to something Gargul can use
@@ -307,11 +533,13 @@ function RaidGroups:normalizeRaidHelperInput(input)
 
         output = output .. group .. ":";
 
-        local Players = GL:explode(line, playerDelimiter);
+        local Players = (GL.isForever and playerDelimiter == " ")
+            and pairForeverNames(line)
+            or GL:explode(line, playerDelimiter);
 
         local PlayerNames = {};
         for _, playerName in pairs(Players) do
-            playerName = strtrim(playerName);
+            playerName = GL:storedPlayerName(strtrim(playerName));
 
             if (playerName ~= "-") then
                 tinsert(PlayerNames, playerName);
@@ -472,7 +700,7 @@ function RaidGroups:checkAttendance(raidGroupCsv, OutPutLabel)
         if (not GL:playerNamesMatch(GL.User.name, Player.name)
             and not GL:inTable(PlayersOnRoster, Player.name)
         ) then
-            tinsert(UnknownPlayers, Player.name);
+            tinsert(UnknownPlayers, GL.isForever and GL:formatPlayerName(Player.name) or Player.name);
         end
     end
 
@@ -480,7 +708,7 @@ function RaidGroups:checkAttendance(raidGroupCsv, OutPutLabel)
     for _, playerName in pairs(PlayersOnRoster) do
         playerName = strlower(playerName);
         if (not PlayersInRaid[playerName]) then
-            tinsert(MissingPlayers, GL:capitalize(playerName));
+            tinsert(MissingPlayers, GL.isForever and GL:formatPlayerName(playerName) or GL:capitalize(playerName));
         end
     end
 
@@ -721,13 +949,13 @@ function RaidGroups:updateTankAssignmentButton()
         local name = GetRaidRosterInfo(index);
 
         if (name) then
-            MainTanksByName[GL:storedPlayerName(name)] = true;
+            MainTanksByName[GL:playerNameKey(GL:groupMemberIdentity(name))] = true;
         end
     end
 
     local macros = "";
     for _, tankName in pairs(Tanks) do
-        if (not MainTanksByName[tankName]) then
+        if (not MainTanksByName[GL:playerNameKey(tankName)]) then
             macros = ("%s/mt %s\n"):format(macros, tankName);
         end
     end
@@ -737,6 +965,27 @@ function RaidGroups:updateTankAssignmentButton()
     else
         GL:success(L["All tanks are assigned"]);
     end
+end
+
+--- Find a player's current raid index, 0 if they're not in the raid. The roster doesn't include
+--- last names on Forever so compare against the full name (see GL:groupMemberIdentity).
+---
+---@param playerName string
+---@return number
+local function raidIndexByName(playerName)
+    for index = 1, _G.MAX_RAID_MEMBERS do
+        local rosterName = GetRaidRosterInfo(index);
+
+        if (rosterName
+            and (GL:playerNamesMatch(playerName, rosterName)
+                or GL:playerNamesMatch(playerName, GL:groupMemberIdentity(rosterName))
+                or GL:playerNamesMatch(playerName, GL:disambiguateName(rosterName)))
+        ) then
+            return index;
+        end
+    end
+
+    return 0;
 end
 
 -- Move people recursively based on a list of migrations. The reason
@@ -756,18 +1005,7 @@ function RaidGroups:processMigrations(Migrations, numberOfMigrations, index)
     elseif (action == "set") then
         local name = Migration[2];
         local desiredGroup = Migration[3];
-        local leftIndex = 0;
-
-        for index = 1, _G.MAX_RAID_MEMBERS do
-            local nameOnIndex = GetRaidRosterInfo(index);
-
-            if (GL:playerNamesMatch(name, nameOnIndex)
-                or GL:playerNamesMatch(name, GL:disambiguateName(nameOnIndex))
-            ) then
-                leftIndex = index;
-                break;
-            end
-        end
+        local leftIndex = raidIndexByName(name);
 
         if (not leftIndex) then
             return GL:warning((L["Something went wrong while moving %s"]):format(GL:formatPlayerName(name, { colorize = true, })));
@@ -778,22 +1016,8 @@ function RaidGroups:processMigrations(Migrations, numberOfMigrations, index)
     elseif (action == "swap") then
         local leftName = Migration[2];
         local rightName = Migration[3];
-        local leftIndex = 0;
-        local rightIndex = 0;
-
-        for index = 1, _G.MAX_RAID_MEMBERS do
-            local nameOnIndex = strlower(GetRaidRosterInfo(index));
-
-            if (leftName == nameOnIndex) then
-                leftIndex = index;
-            elseif (rightName == nameOnIndex) then
-                rightIndex = index;
-            end
-
-            if (leftIndex > 0 and rightIndex > 0) then
-                break;
-            end
-        end
+        local leftIndex = raidIndexByName(leftName);
+        local rightIndex = raidIndexByName(rightName);
 
         -- Swap the two given players
         SwapRaidSubgroup(leftIndex, rightIndex);
