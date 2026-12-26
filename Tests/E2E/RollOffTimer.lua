@@ -28,7 +28,7 @@ local E2E = {
         { title = "Assert second roll started", fn = "stepAssertStarted", },
         { title = "Assert RollerUI shown again", fn = "stepAssertRollerShown", },
         { title = "Click MS again", fn = "stepClickRoll", },
-        { title = "Assert 'Name [2]' row", fn = "stepAssertRollRows", },
+        { title = "Assert '[2] Name' row", fn = "stepAssertRollRows", },
         { title = "Wait for the timer to stop the roll", fn = "stepAssertStopped", },
         { title = "Select row", fn = "stepSelectRow", },
         { title = "Click Award", fn = "stepClickAward", },
