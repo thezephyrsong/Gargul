@@ -18,6 +18,7 @@ Interface.Settings.LootTradeTimers = {
 local LootTradeTimers = Interface.Settings.LootTradeTimers; ---@type LootTradeTimersSettings
 
 local TRADE_TIMER_LIMIT = 50;
+local MAXIMUM_TRADE_MINUTES = GL.isForever and 240 or 120; -- Loot on Forever can be traded for up to 4 hours
 
 ---@return nil
 function LootTradeTimers:draw(Parent)
@@ -49,13 +50,13 @@ function LootTradeTimers:draw(Parent)
     MaximumTradeTimeLeft:SetLabel(L["Maximum trade time left before showing (in minutes)"]);
     MaximumTradeTimeLeft.label:SetTextColor(1, .95686, .40784);
     MaximumTradeTimeLeft:SetFullWidth(true);
-    MaximumTradeTimeLeft:SetValue(GL.Settings:get("LootTradeTimers.maximumTradeTimeLeft", 120));
-    MaximumTradeTimeLeft:SetSliderValues(1, 120, 1);
+    MaximumTradeTimeLeft:SetValue(min(GL.Settings:get("LootTradeTimers.maximumTradeTimeLeft", MAXIMUM_TRADE_MINUTES), MAXIMUM_TRADE_MINUTES));
+    MaximumTradeTimeLeft:SetSliderValues(1, MAXIMUM_TRADE_MINUTES, 1);
     MaximumTradeTimeLeft:SetCallback("OnValueChanged", function (Slider)
         local value = tonumber(Slider:GetValue());
 
         if (value) then
-            GL.Settings:set("LootTradeTimers.maximumTradeTimeLeft", min(value, TRADE_TIMER_LIMIT));
+            GL.Settings:set("LootTradeTimers.maximumTradeTimeLeft", min(value, MAXIMUM_TRADE_MINUTES));
             Interface.TradeTime.Overview:refresh();
         end
     end);

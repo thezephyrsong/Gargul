@@ -144,7 +144,7 @@ function Broadcast:build()
     local MaximumTradeTimeLeft = Interface:createSlider({
         Parent = Window,
         min = 0,
-        max = 120,
+        max = GL.isForever and 240 or 120,
         step = 1,
         value = Settings:get("LootTradeTimers.Broadcast.maximumTradeTimeLeft"),
         callback = function (_, value)

@@ -76,6 +76,11 @@ function SoftRes:draw(Parent)
             description = L["Automatically apply a player's item bad luck protection bonus to standard 1-100 rolls, which then count as boosted rolls"],
             setting = "SoftRes.BadLuckProtection.applyToNormalRoll",
         },
+        {
+            label = L["Improved bonus tracking"],
+            description = L["Count only the bonus as spent, use the winner's highest roll, and give bonuses back when an award is deleted or reassigned"],
+            setting = "SoftRes.BadLuckProtection.improvedBonusHandling",
+        },
     }, Parent);
 
     local HorizontalSpacer = GL.AceGUI:Create("SimpleGroup");

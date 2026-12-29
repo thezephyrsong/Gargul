@@ -50,7 +50,8 @@ local ROW_HEIGHT = 16 + GL:remOffset();
 local HIDE_AWARDED = false;
 local HIDE_AWARDED_TO_SELF = false;
 local HIDE_DISENCHANTED = false;
-local MAXIMUM_TRADE_TIME_LEFT = 7200; -- Two hours in seconds
+local TRADE_WINDOW = GL.isForever and 14400 or 7200; -- Longest loot trade window in seconds (4 hours on Forever, 2 hours elsewhere)
+local MAXIMUM_TRADE_TIME_LEFT = TRADE_WINDOW;
 
 ---@return nil
 function Overview:_init()
@@ -693,8 +694,7 @@ function Overview:buildItemRow(Details, Window, ActionButtons)
         end
     end);
 
-    -- Default trade duration is two hours
-    CountDownBar:Start(Details.isBoE and self:raidBoEDuration() or 7200);
+    CountDownBar:Start(Details.isBoE and self:raidBoEDuration() or TRADE_WINDOW);
     ItemRow.CountDownBar = CountDownBar;
 
     self:updateBarColor(ItemRow);
@@ -766,7 +766,7 @@ function Overview:updateBarColor(Row)
     elseif (Row.Details and Row.Details.isBoE) then
         colorKey = "boe";
     else
-        local percentageLeft = (CountDownBar.remaining / 7200) * 100;
+        local percentageLeft = (CountDownBar.remaining / TRADE_WINDOW) * 100;
         if (percentageLeft >= 60) then
             colorKey = "green";
         elseif (percentageLeft >= 30) then

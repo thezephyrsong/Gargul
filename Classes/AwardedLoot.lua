@@ -275,8 +275,6 @@ end
 ---@param AwardEntry table
 ---@return nil
 function AwardedLoot:refundBRCost(AwardEntry)
-    local softres = GL.BoostedRolls:importedFromSoftres();
-
     if (type(AwardEntry.SoftresBonus) == "table") then
         if (GL.BoostedRolls:restoreSoftresBonus(AwardEntry.awardedTo, AwardEntry.itemID, AwardEntry.SoftresBonus)) then
             GL.Interface.BoostedRolls.Overview:refreshTable();
@@ -285,11 +283,7 @@ function AwardedLoot:refundBRCost(AwardEntry)
         return;
     end
 
-    -- Without a breakdown there's no telling which Softres bonus was spent
-    if (not softres
-        and AwardEntry.BRCost
-        and GL:higherThanZero(AwardEntry.BRCost)
-    ) then
+    if (AwardEntry.BRCost and GL:higherThanZero(AwardEntry.BRCost)) then
         GL.BoostedRolls:addPoints(AwardEntry.awardedTo, AwardEntry.BRCost);
     end
 end
@@ -383,10 +377,7 @@ function AwardedLoot:editWinner(checksum, winner, announce)
         self:refundBRCost(AwardEntry);
         AwardEntry.BRCost = nil;
         AwardEntry.SoftresBonus = nil;
-    elseif (not GL.BoostedRolls:importedFromSoftres()
-        and AwardEntry.BRCost
-        and GL:higherThanZero(AwardEntry.BRCost)
-    ) then
+    elseif (AwardEntry.BRCost and GL:higherThanZero(AwardEntry.BRCost)) then
         GL.BoostedRolls:addPoints(AwardEntry.awardedTo, AwardEntry.BRCost);
         GL.BoostedRolls:subtractPoints(winner, AwardEntry.BRCost);
     end
@@ -729,7 +720,8 @@ function AwardedLoot:addWinner(winner, itemLink, announce, date, isOS, BRCost, g
             awardMessage = awardMessage .. (L.CHAT[" (LC votes: %s)"]):format(AwardEntry.LCVotes or 0);
         end
 
-        local WinningRoll = AwardEntry.winningRollType
+        local WinningRoll = GL.Settings:get("AwardingLoot.includeRollDetails", false)
+            and AwardEntry.winningRollType
             and GL.RollOff:winningRoll(Rolls, AwardEntry.winningRollType, winner);
 
         if (WinningRoll) then

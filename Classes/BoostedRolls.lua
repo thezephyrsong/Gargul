@@ -677,6 +677,11 @@ function BoostedRolls:consumeSoftresBonus(playerName, itemID, low, high)
         self:deletePoints(normalizedName);
     end
 
+    -- Without improved bonus tracking the full roll value counts as spent and nothing is remembered
+    if (not GL.Settings:get("SoftRes.BadLuckProtection.improvedBonusHandling", false)) then
+        return Option.points;
+    end
+
     return Consumed.item + Consumed.shared, Consumed;
 end
 

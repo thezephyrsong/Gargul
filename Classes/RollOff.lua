@@ -915,7 +915,22 @@ function RollOff:award(roller, itemLink, RollBracket, identicalRollDetected)
     local Rolls = type(RollOff.CurrentRollOff.Rolls) == "table" and GL:cloneTable(RollOff.CurrentRollOff.Rolls) or {};
 
     -- The winner's boosted roll range tells which Softres bad luck protection they used
+    local improvedBonusHandling = GL.Settings:get("SoftRes.BadLuckProtection.improvedBonusHandling", false);
     local consumeSoftresBonus = function (player)
+        if (not improvedBonusHandling) then
+            for i = #Rolls, 1, -1 do
+                local Roll = Rolls[i];
+
+                if (GL:iEquals(Roll.classification, rollIdentifier)
+                    and GL:playerNamesMatch(Roll.player, player)
+                ) then
+                    return GL.BoostedRolls:consumeSoftresBonus(player, GL:getItemIDFromLink(itemLink), Roll.min, Roll.max);
+                end
+            end
+
+            return;
+        end
+
         local Roll = self:winningRoll(Rolls, rollIdentifier, player);
 
         if (not Roll) then

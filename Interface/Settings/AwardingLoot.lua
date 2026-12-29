@@ -37,6 +37,11 @@ function AwardingLoot:draw(Parent)
             setting = "AwardingLoot.announcePlusOnes",
         },
         {
+            label = L["Announce winning roll"],
+            description = L["Add the winning roll's type, amount and range to award messages"],
+            setting = "AwardingLoot.includeRollDetails",
+        },
+        {
             label = L["Announce disenchanted items"],
             description = L["Post a message whenever an item is marked as disenchanted"],
             setting = "PackMule.announceDisenchantedItems",
