@@ -467,6 +467,7 @@ L["Same in every settings profile"] = "Identique dans chaque profil de paramètr
 L["Save as new profile"] = "Enregistrer comme nouveau profil";
 L["Search by command or description"] = "Rechercher par commande ou description";
 L["Search settings"] = "Rechercher des paramètres";
+L["Send awards to your guild's officer chat and keep the awards other officers send. Needs access to officer chat"] = "Envoie les attributions au canal des officiers de ta guilde et conserve celles envoyées par les autres officiers. Nécessite l'accès au canal des officiers";
 L["Send the settings of this profile to another player. Hotkeys, minimap button clicks, the chat language and troubleshooting options stay out"] = "Envoie les paramètres de ce profil à un autre joueur. Les raccourcis, les clics du bouton de la minicarte, la langue du chat et les options de dépannage ne sont pas inclus";
 L["Send the settings on this page to another player"] = "Envoie les paramètres de cette page à un autre joueur";
 L["Set a price per version of this item"] = "Définir un prix par version de cet objet";
@@ -480,6 +481,7 @@ L["Settings that other players share with you are ignored, you won't be asked wh
 L["Share profile"] = "Partager le profil";
 L["Share this page"] = "Partager cette page";
 L["Share with %s"] = "Partager avec %s";
+L["Share with officers"] = "Partager avec les officiers";
 L["Shared"] = "Commun";
 L["Shared bonus"] = "Bonus commun";
 L["Shared bonus works on any item"] = "Le bonus commun vaut pour tout objet";

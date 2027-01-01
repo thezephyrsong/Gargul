@@ -467,6 +467,7 @@ L["Same in every settings profile"] = "所有設定檔中都相同";
 L["Save as new profile"] = "儲存為新設定檔";
 L["Search by command or description"] = "依指令或說明搜尋";
 L["Search settings"] = "搜尋設定";
+L["Send awards to your guild's officer chat and keep the awards other officers send. Needs access to officer chat"] = "將分配記錄傳送到公會幹部頻道，並儲存其他幹部傳送的分配記錄。需要有幹部頻道的存取權限";
 L["Send the settings of this profile to another player. Hotkeys, minimap button clicks, the chat language and troubleshooting options stay out"] = "將此設定檔的設定傳送給其他玩家。快捷鍵、小地圖按鈕點擊、聊天語言和疑難排解選項不包含在內";
 L["Send the settings on this page to another player"] = "將此頁面的設定傳送給其他玩家";
 L["Set a price per version of this item"] = "為該物品的每個版本分別定價";
@@ -480,6 +481,7 @@ L["Settings that other players share with you are ignored, you won't be asked wh
 L["Share profile"] = "分享設定檔";
 L["Share this page"] = "分享此頁面";
 L["Share with %s"] = "分享給 %s";
+L["Share with officers"] = "與幹部分享";
 L["Shared"] = "共享";
 L["Shared bonus"] = "共享加成";
 L["Shared bonus works on any item"] = "共享加成可用於任何物品";

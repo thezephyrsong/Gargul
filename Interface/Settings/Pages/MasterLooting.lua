@@ -549,6 +549,17 @@ Pages.awarding = {
                 },
             },
         },
+        {
+            title = L["Sharing"],
+            Settings = {
+                {
+                    id = "AwardingLoot.shareWithOfficers",
+                    type = "checkbox",
+                    label = L["Share with officers"],
+                    description = L["Send awards to your guild's officer chat and keep the awards other officers send. Needs access to officer chat"],
+                },
+            },
+        },
     },
 };
 

@@ -464,6 +464,7 @@ L["Same in every settings profile"] = "Igual em todos os perfis de configuraçõ
 L["Save as new profile"] = "Salvar como novo perfil";
 L["Search by command or description"] = "Buscar por comando ou descrição";
 L["Search settings"] = "Pesquisar configurações";
+L["Send awards to your guild's officer chat and keep the awards other officers send. Needs access to officer chat"] = "Envia as entregas para o chat de oficiais da guilda e guarda as enviadas por outros oficiais. Requer acesso ao chat de oficiais";
 L["Send the settings of this profile to another player. Hotkeys, minimap button clicks, the chat language and troubleshooting options stay out"] = "Envia as configurações deste perfil para outro jogador. Atalhos, cliques do botão do minimapa, o idioma do chat e as opções de solução de problemas ficam de fora";
 L["Send the settings on this page to another player"] = "Envia as configurações desta página para outro jogador";
 L["Set a price per version of this item"] = "Definir um preço por versão deste item";
@@ -477,6 +478,7 @@ L["Settings that other players share with you are ignored, you won't be asked wh
 L["Share profile"] = "Compartilhar perfil";
 L["Share this page"] = "Compartilhar esta página";
 L["Share with %s"] = "Compartilhar com %s";
+L["Share with officers"] = "Compartilhar com oficiais";
 L["Shared"] = "Comum";
 L["Shared bonus"] = "Bônus compartilhado";
 L["Shared bonus works on any item"] = "O bônus compartilhado vale para qualquer item";

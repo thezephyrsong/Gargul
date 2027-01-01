@@ -97,6 +97,7 @@ GL.Data.DefaultSettings = {
         awardOnReceiveMinimumQuality = 4,
         includeRollDetails = false,
         notifyOfFailedTradeStart = true,
+        shareWithOfficers = false,
         skipAwardConfirmationDialog = false,
     },
     ExportingLoot = {

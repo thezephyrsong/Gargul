@@ -464,6 +464,7 @@ L["Same in every settings profile"] = "모든 설정 프로필에서 동일";
 L["Save as new profile"] = "새 프로필로 저장";
 L["Search by command or description"] = "명령어나 설명으로 검색";
 L["Search settings"] = "설정 검색";
+L["Send awards to your guild's officer chat and keep the awards other officers send. Needs access to officer chat"] = "분배 내역을 길드 관리자 대화로 보내고 다른 관리자가 보낸 분배 내역을 저장합니다. 관리자 대화 접근 권한이 필요합니다";
 L["Send the settings of this profile to another player. Hotkeys, minimap button clicks, the chat language and troubleshooting options stay out"] = "이 프로필의 설정을 다른 플레이어에게 보냅니다. 단축키, 미니맵 버튼 클릭, 채팅 언어, 문제 해결 옵션은 제외됩니다";
 L["Send the settings on this page to another player"] = "이 페이지의 설정을 다른 플레이어에게 보냅니다";
 L["Set a price per version of this item"] = "이 아이템의 버전마다 가격 설정";
@@ -477,6 +478,7 @@ L["Settings that other players share with you are ignored, you won't be asked wh
 L["Share profile"] = "프로필 공유";
 L["Share this page"] = "이 페이지 공유";
 L["Share with %s"] = "%s 님과 공유";
+L["Share with officers"] = "관리자와 공유";
 L["Shared"] = "공용";
 L["Shared bonus"] = "공용 보너스";
 L["Shared bonus works on any item"] = "공용 보너스는 모든 아이템에 사용 가능";

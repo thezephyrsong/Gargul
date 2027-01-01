@@ -468,6 +468,7 @@ L["Same in every settings profile"] = "Одинаково во всех проф
 L["Save as new profile"] = "Сохранить как новый профиль";
 L["Search by command or description"] = "Поиск по команде или описанию";
 L["Search settings"] = "Поиск настроек";
+L["Send awards to your guild's officer chat and keep the awards other officers send. Needs access to officer chat"] = "Отправляет выдачи в офицерский чат гильдии и сохраняет выдачи, отправленные другими офицерами. Требуется доступ к офицерскому чату";
 L["Send the settings of this profile to another player. Hotkeys, minimap button clicks, the chat language and troubleshooting options stay out"] = "Отправляет настройки этого профиля другому игроку. Горячие клавиши, клики по кнопке у миникарты, язык чата и параметры диагностики не передаются";
 L["Send the settings on this page to another player"] = "Отправляет настройки этой страницы другому игроку";
 L["Set a price per version of this item"] = "Задать цену для каждой версии предмета";
@@ -481,6 +482,7 @@ L["Settings that other players share with you are ignored, you won't be asked wh
 L["Share profile"] = "Поделиться профилем";
 L["Share this page"] = "Поделиться страницей";
 L["Share with %s"] = "Поделиться с %s";
+L["Share with officers"] = "Делиться с офицерами";
 L["Shared"] = "Общие";
 L["Shared bonus"] = "Общий бонус";
 L["Shared bonus works on any item"] = "Общий бонус действует на любой предмет";

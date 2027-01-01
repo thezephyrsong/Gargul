@@ -306,9 +306,9 @@ function AwardedLoot:deleteWinner(checksum, adjustPoints, broadcast)
     -- Let the application know that an item was unawarded (deleted)
     Events:fire("GL.ITEM_UNAWARDED", AwardEntry);
 
-    -- If the user is not in a group then there's no need
+    -- If the user is not in a group and not sharing with officers then there's no need
     -- to broadcast or attempt to auto assign loot to the winner
-    if (GL.User.isInGroup and broadcast) then
+    if ((GL.User.isInGroup or self:sharesWithOfficers()) and broadcast) then
         self:queueDeleteMutation(checksum);
     end
 end
@@ -1185,6 +1185,15 @@ function AwardedLoot:flushMutations()
         channel = "GROUP",
     }):send();
 
+    -- Officer chat only reaches players who can read it, so there's no need to check anyone's rank
+    if (self:sharesWithOfficers()) then
+        GL.CommMessage.new({
+            action = CommActions.broadcastAwardMutations,
+            content = Batch,
+            channel = "OFFICER",
+        }):send();
+    end
+
     -- More mutations came in while we were building this batch, flush them right away
     if (not GL:empty(self.PendingMutations)) then
         GL:after(0, "AwardedLoot.FlushMutations", function ()
@@ -1449,6 +1458,13 @@ end
 function AwardedLoot:processAwardMutations(CommMessage)
     GL:debug("AwardedLoot:processAwardMutations");
 
+    -- Officer chat is the only guild channel awards are shared on, anyone can write to the general one
+    if (CommMessage.channel == "OFFICER") then
+        return self:processOfficerMutations(CommMessage);
+    elseif (CommMessage.channel == "GUILD") then
+        return;
+    end
+
     local Mutations = CommMessage.content;
     if (type(Mutations) ~= "table") then
         return GL:warning("Couldn't process award mutations in AwardedLoot:processAwardMutations");
@@ -1467,6 +1483,65 @@ function AwardedLoot:processAwardMutations(CommMessage)
         elseif (op == MutationOp.award and Award) then
             self:receiveAwardedItem(Award, CommMessage.Sender);
         end
+    end
+end
+
+--- Whether awards are shared with the guild's officers
+---
+---@return boolean
+function AwardedLoot:sharesWithOfficers()
+    return GL.Settings:get("AwardingLoot.shareWithOfficers", false) == true and IsInGuild() == true;
+end
+
+--- Keep what other officers awarded in our history. Nothing else happens (no alerts, trade timers or
+--- events), those awards aren't ours. Awards we handed out ourselves can't be changed or deleted by others.
+---
+---@param CommMessage table
+---@return nil
+function AwardedLoot:processOfficerMutations(CommMessage)
+    GL:debug("AwardedLoot:processOfficerMutations");
+
+    local Sender = CommMessage.Sender;
+    local Mutations = CommMessage.content;
+
+    if (not self:sharesWithOfficers() or type(Mutations) ~= "table" or type(Sender) ~= "table" or Sender.isSelf) then
+        return;
+    end
+
+    local changed = false;
+
+    for _, Mutation in ipairs(Mutations) do
+        local isTable = type(Mutation) == "table";
+        local op = isTable and Mutation.op;
+        local Award = isTable and type(Mutation.Award) == "table" and Mutation.Award or nil;
+        local checksum = Award and Award.checksum or (isTable and Mutation.checksum);
+        local Known = type(checksum) == "string" and GL.DB.AwardHistory[checksum] or nil;
+
+        if (Known and GL:playerNamesMatch(Known.awardedBy, GL.User.fqn)) then
+            -- Ours
+        elseif (op == MutationOp.delete) then
+            if (Known) then
+                GL.DB.AwardHistory[checksum] = nil;
+                changed = true;
+            end
+        elseif ((op == MutationOp.award or op == MutationOp.edit)
+            and Award
+            and not GL:empty(Award.checksum)
+            and GL:itemIDFromDehydratedLink(Award.itemLink)
+            and not GL:empty(Award.awardedTo)
+            and not GL:empty(Award.timestamp)
+            and not (op == MutationOp.award and Known)
+        ) then
+            local AwardEntry = self:awardEntryFromComm(Award, Sender);
+            AwardEntry.awardedBy = AwardEntry.awardedBy or CommMessage.senderFqn;
+
+            self:storeReceivedAward(AwardEntry, Award.itemLink);
+            changed = true;
+        end
+    end
+
+    if (changed and GL.Interface.Award and GL.Interface.Award.Overview) then
+        GL.Interface.Award.Overview:refresh();
     end
 end
 
