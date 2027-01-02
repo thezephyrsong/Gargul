@@ -366,6 +366,25 @@ end
 ---@field classFile? string The new winner's class, looked up when left out
 ---@field localOnly? boolean Only correct who won it: no announcement, broadcast or trade, and who awarded it and whether it was given stay
 ---@field trade? boolean Try to trade the new winner, true by default
+--- Add the winning roll's type, amount and range to an award message
+---
+---@param message string
+---@param Rolls table
+---@param rollType string|nil
+---@param winner string
+---@return string
+function AwardedLoot:appendWinningRoll(message, Rolls, rollType, winner)
+    if (not rollType or not GL.Settings:get("AwardingLoot.includeRollDetails")) then
+        return message;
+    end
+
+    local Roll = GL.RollOff:winningRoll(Rolls, rollType, winner);
+    if (not Roll) then
+        return message;
+    end
+
+    return message .. (L.CHAT[" (%s: %s, %s-%s)"]):format(Roll.classification, Roll.amount, Roll.min, Roll.max);
+end
 
 --- Edit the winner of an item
 ---
@@ -741,6 +760,8 @@ function AwardedLoot:addWinner(winner, itemLink, announce, date, isOS, BRCost, g
         if (AwardEntry.LC and GL.Settings:get("LootCouncil.showVotesOnAward", true)) then
             awardMessage = awardMessage .. (L.CHAT[" (LC votes: %s)"]):format(AwardEntry.LCVotes or 0);
         end
+
+        awardMessage = self:appendWinningRoll(awardMessage, Rolls, AwardEntry.winningRollType, winner);
 
         -- Announce awarded item on RAID or RAID_WARNING
         GL:sendChatMessage(
