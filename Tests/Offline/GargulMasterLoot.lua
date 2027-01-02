@@ -949,6 +949,9 @@ local function setGroup(Members)
             fqn = name .. "-" .. realm,
             isLeader = Member.leader == true,
             hasAssist = Member.leader == true or Member.assist == true,
+            classFile = Member.class,
+            classUnknown = Member.classUnknown,
+            online = Member.online ~= false,
         });
     end
 end
@@ -999,8 +1002,8 @@ end
 --- We (Leader) run a session and everyone in the group opted in
 local function activeMasterLooterSession(Names)
     local Members = { { "Leader", leader = true, }, };
-    for _, name in ipairs(Names) do
-        table.insert(Members, { name, });
+    for _, Member in ipairs(Names) do
+        table.insert(Members, type(Member) == "table" and Member or { Member, });
     end
 
     setGroup(Members);
@@ -2698,6 +2701,57 @@ test("Random one: picks among the listed players once all of them reported", fun
     Monitor:stop();
 end);
 
+-- D is offline and the game didn't tell E's class yet: neither counts as a hunter
+local HUNTERS = {
+    { "A", class = "HUNTER", },
+    { "B", class = "HUNTER", },
+    { "C", class = "PRIEST", },
+    { "D", class = "HUNTER", online = false, },
+    { "E", class = "HUNTER", classUnknown = true, },
+};
+
+test("A class: one of its online players with the roll gets it, otherwise the next one on the list", function ()
+    setPlayers("uncommon", "!HUNTER,!C");
+    activeMasterLooterSession(HUNTERS);
+    local random = math.random;
+    math.random = function (total) return total; end;
+
+    startRoll(230, { need = true, greed = true, });
+    reportRoll("A", 230, false);
+    reportRoll("C", 230);
+    reportRoll("E", 230);
+    equals(winners(), "", "assigned while B, a hunter, can still report");
+    reportRoll("B", 230);
+    equals(winners(), "B", "the hunter with bag space");
+
+    startRoll(231, { need = true, greed = true, });
+    reportRoll("A", 231, false);
+    reportRoll("B", 231, false);
+    reportRoll("E", 231);
+    reportRoll("C", 231);
+    equals(winners(), "B,C", "no hunter has bag space");
+    math.random = random;
+    Monitor:stop();
+end);
+
+test("Random one: a player on the list by name and by class gets one chance", function ()
+    setPlayers("uncommon", "A,HUNTER");
+    activeMasterLooterSession(HUNTERS);
+    local random, picks = math.random, nil;
+    math.random = function (total) picks = total; return 1; end;
+
+    startRoll(232, { need = true, greed = true, });
+    reportRoll("A", 232);
+    reportRoll("B", 232);
+    reportRoll("C", 232);
+    reportRoll("E", 232);
+    math.random = random;
+
+    equals(winners(), "A", "winner");
+    equals(picks, 2, "picked from A and B");
+    Monitor:stop();
+end);
+
 test("The disenchanter gets it when there is one, otherwise the next on the list", function ()
     setPlayers("uncommon", "!DE,!A");
     activeMasterLooterSession({ "A", "B", });
@@ -3165,6 +3219,43 @@ test("Violations close together share one popup and one sound", function ()
     advance(5);
     ViolationPopup:report({ name = "C", reason = "z", });
     equals(count("PlaySound"), 2, "sounds after a while");
+end);
+
+--[[ UNIT MENU ]]
+
+test("Your portrait's menu offers Gargul Master Loot, but not with the gamepad interface on", function ()
+    local OldMenu, OldStyle, OldEnum = _G.Menu, _G.C_InputInterfaceStyle, _G.Enum;
+    local OldLockdown = _G.InCombatLockdown;
+    local modify;
+    local style, buttons, dividers = 0, 0, 0;
+    local Root = {
+        CreateDivider = function () dividers = dividers + 1; end,
+        CreateButton = function () buttons = buttons + 1; return {}; end,
+    };
+
+    local ok, message = pcall(function ()
+        _G.Menu = { ModifyMenu = function (_, callback) modify = callback; end, };
+        _G.InCombatLockdown = function () return false; end;
+        load("Interface/GargulMasterLoot/UnitMenu.lua");
+        GL.Interface.GargulMasterLoot.UnitMenu:_init();
+
+        _G.C_InputInterfaceStyle = nil;
+        modify(nil, Root);
+        equals(buttons, 1, "buttons on clients without a gamepad interface");
+
+        _G.Enum = setmetatable({ InputDeviceInterfaceType = { Gamepad = 1, }, }, { __index = OldEnum, });
+        _G.C_InputInterfaceStyle = { GetCurrentStyle = function () return style; end, };
+        modify(nil, Root);
+        equals(buttons, 2, "buttons with mouse and keyboard");
+
+        style = 1;
+        modify(nil, Root);
+        equals(buttons, 2, "buttons with the gamepad interface");
+        equals(dividers, 2, "dividers with the gamepad interface");
+    end);
+
+    _G.Menu, _G.C_InputInterfaceStyle, _G.Enum, _G.InCombatLockdown = OldMenu, OldStyle, OldEnum, OldLockdown;
+    assert(ok, message);
 end);
 
 print(("\n%d passed, %d failed"):format(passed, failed));

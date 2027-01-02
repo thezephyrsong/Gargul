@@ -87,18 +87,28 @@ function Methods:IsTruncated() return self:GetStringWidth() > self.w; end
 function Methods:GetStringHeight() return 12; end
 function Methods:SetFontString(label) self.Label = label; self.SetText = function (_, text) label:SetText(text); end; self.GetText = function () return label:GetText(); end; end
 function Methods:CreateTexture() return newFrame("Texture", self); end
+function Methods:EnableMouseWheel(enabled) self.mouseWheel = enabled and true or false; end
+function Methods:IsMouseWheelEnabled() return self.mouseWheel == true; end
+function Methods:SetTexture(texture) self.texture = texture; return true; end
+function Methods:GetTexture() return self.texture; end
+function Methods:SetTexCoord(...) self.texCoord = { ... }; end
+function Methods:SetCreature(npc) self.creature = npc; end
+function Methods:GetTexCoord() return unpack(self.texCoord or { 0, 1, 0, 1, }); end
 function Methods:CreateFontString() return newFrame("FontString", self); end
 function Methods:SetEnabled(enabled) self.isDisabled = not enabled; end
 function Methods:Enable() self.isDisabled = false; end
 function Methods:Disable() self.isDisabled = true; end
 function Methods:IsEnabled() return not self.isDisabled; end
 function Methods:IsMouseOver() return not Frames.isMouseAway; end
+function Methods:EnableMouse(enabled) self.mouseEnabled = enabled and true or false; end
+function Methods:IsMouseEnabled() return self.mouseEnabled == true; end
 function Methods:Raise() end
 function Methods:Click() run(self, "OnClick", "LeftButton"); end
 function Methods:SetVerticalScroll(value) self.scroll = value; run(self, "OnVerticalScroll", value); end
 function Methods:GetVerticalScroll() return self.scroll; end
 function Methods:GetVerticalScrollRange() return self.range; end
 function Methods:SetMaxLetters(letters) self.maxLetters = letters; end
+function Methods:HighlightText() end
 function Methods:IsOwned() return false; end
 function Methods:SetFocus()
     if (not self.focused) then self.focused = true; run(self, "OnEditFocusGained"); end
@@ -232,7 +242,7 @@ function Frames.start(root, GL)
     GL = GL or {};
     GL.tocVersion = GL.tocVersion or 120107;
     GL.Settings = GL.Settings or { get = function (_, _, default) return default; end, set = function () end, };
-    GL.empty = function (_, value) return value == nil or value == "" or (type(value) == "table" and not next(value)); end;
+    GL.empty = GL.empty or function (_, value) return value == nil or value == "" or (type(value) == "table" and not next(value)); end;
 
     for _, path in ipairs({
         "UI/UI.lua", "UI/Theme.lua", "UI/Themes/Obsidian.lua", "UI/Themes/Blizzard.lua",

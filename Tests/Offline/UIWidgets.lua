@@ -81,6 +81,33 @@ test("Dragging the scrollbar scrolls the list", function ()
     equals(List.offset, 20, "stops after letting go");
 end);
 
+test("A list only takes the mouse wheel when it has something to scroll", function ()
+    local List = UI.List(Window):rowBuilder(function () end):rowFiller(function () end):maxRows(10):items(numbers(5));
+    check(not List:IsMouseWheelEnabled(), "everything fits, the page around it scrolls");
+
+    List:items(numbers(30));
+    check(List:IsMouseWheelEnabled(), "more than fits, the list scrolls");
+
+    List:collapsed(true);
+    check(not List:IsMouseWheelEnabled(), "not while collapsed");
+end);
+
+test("Rows can be taller than the rest, a scrolling list keeps room for them", function ()
+    local List = UI.List(Window):rowBuilder(function () end):rowFiller(function () end):rowHeight(20):maxRows(4)
+        :rowHeightFor(function (Item) return Item % 3 == 0 and 32 or nil; end)
+        :items(numbers(4));
+    local padding = UI:theme().List.padding;
+
+    equals(List.Rows[3]:GetHeight(), 32, "a taller row");
+    equals(List.Rows[4]:GetHeight(), 20, "the rest keep their height");
+    equals(List.contentHeight, padding * 2 + 20 * 3 + 32, "the list fits them");
+
+    List:items(numbers(10));
+    equals(List.contentHeight, padding * 2 + 20 * 4 + 12 * 3, "scrolling: room for the 3 taller rows that fit at once");
+    List:scrollBy(-3);
+    equals(List.contentHeight, padding * 2 + 20 * 4 + 12 * 3, "and it stays that high while scrolling");
+end);
+
 test("Clicking next to the thumb jumps there", function ()
     local List = UI.List(Window):rowBuilder(function () end):rowFiller(function () end):maxRows(10):items(numbers(30));
 
@@ -1458,7 +1485,7 @@ test("The Blizzard theme uses the older window frame on clients without the meta
         UI:flush();
         equals(Ring[2].file, "UI-Frame-TopCornerRight", "back for any other button");
 
-        local Panel = UI.SidePanel(UIParent):title("Hi");
+        local Panel = UI.SidePanel():title("Hi");
         equals(spy(Panel.Surface.Ring)[2].file, "UI-Frame-TopLeftCornerNoPortrait", "side panels never have buttons");
 
         local Dense = UI.Window("DenseClassicArtWindow", nil, "dense"):title("Hi"):width(300);
@@ -1470,6 +1497,80 @@ test("The Blizzard theme uses the older window frame on clients without the meta
     withAtlases("UI-Frame-TitleTileBg", function ()
         equals(Ring[1].file, "UI-Frame-Metal-CornerTopLeft", "clients with the metal frame don't need it");
         check(not Border.Header:IsShown(), "that has the background in its border");
+    end);
+end);
+
+--[[ SIDE PANELS ]]
+
+--- Run with the real side panels next to an open game window and a hotkey set
+local function withSidePanels(isGamepadUI, fn)
+    local Old = {
+        Interface = GL.Interface, Settings = GL.Settings, IsGamepadUI = GL.IsGamepadUI,
+        copperToMoneyTexture = GL.copperToMoneyTexture,
+    };
+    local create, OldLootFrame = CreateFrame, _G.LootFrame;
+    local Host = CreateFrame("Frame", nil, UIParent);
+
+    _G.LootFrame = Host;
+    GL.Interface = {};
+    GL.Settings = { get = function () return "ALT_CLICK"; end, set = function () end, };
+    GL.IsGamepadUI = function () return isGamepadUI; end;
+    GL.copperToMoneyTexture = function (_, copper) return tostring(copper); end;
+
+    local ok, message = pcall(function ()
+        for _, path in ipairs({
+            "UI/Widgets/SidePanel.lua", "Interface/ShortcutKeysLegend.lua",
+            "Interface/ReminderToAssignLootUsingGargul.lua", "Interface/GDKP/TradePanel.lua",
+        }) do
+            Frames.load(ROOT, path, GL);
+        end
+
+        fn(Host, GL.Interface);
+    end);
+
+    _G.CreateFrame, _G.LootFrame = create, OldLootFrame;
+    for _, key in ipairs({ "Interface", "Settings", "IsGamepadUI", "copperToMoneyTexture", }) do
+        GL[key] = Old[key];
+    end
+    assert(ok, message);
+end
+
+test("Side panels never create frames inside an open game window, that blocks the gamepad's action bars", function ()
+    withSidePanels(false, function (Host, Interface)
+        local create, inHost = CreateFrame, 0;
+        _G.CreateFrame = function (frameType, name, Parent, ...)
+            local Ancestor = Parent;
+            while (Ancestor) do
+                inHost = inHost + (Ancestor == Host and 1 or 0);
+                Ancestor = Ancestor:GetParent();
+            end
+
+            return create(frameType, name, Parent, ...);
+        end;
+
+        -- Twice, the second time they're already attached
+        for _ = 1, 2 do
+            Interface.ShortcutKeysLegend:draw();
+            Interface.ReminderToAssignLootUsingGargul:draw(Host);
+            Interface.GDKP.TradePanel:open({ balance = 50000, copyable = true, }, Host);
+        end
+
+        equals(inHost, 0, "frames created inside the game window");
+        for name, Panel in pairs({
+            legend = Interface.ShortcutKeysLegend.Panel,
+            reminder = Interface.ReminderToAssignLootUsingGargul.Panel,
+            trade = Interface.GDKP.TradePanel.Panel,
+        }) do
+            equals(Panel:GetParent(), Host, name .. " is attached to the window");
+            check(Panel:IsShown(), name .. " is shown");
+        end
+    end);
+end);
+
+test("The item hotkeys don't show next to the loot window with the gamepad interface on", function ()
+    withSidePanels(true, function (_, Interface)
+        Interface.ShortcutKeysLegend:draw();
+        equals(Interface.ShortcutKeysLegend.Panel, nil, "legend");
     end);
 end);
 
@@ -1666,6 +1767,71 @@ test("The icon and title are centered together, or on the left when they don't f
 
     UI:activateTheme("Obsidian");
     equals(place(), "LEFT LEFT", "Obsidian never centers it");
+end);
+
+test("The title and icon line up the same way at every scale and position", function ()
+    local Owner = UI.Window("TitlePixelsWindow"):width(300);
+    local scale = 1;
+    local iconY, titleY, top, pinnedTop;
+    Owner.Icon.SetPoint = function (_, _, _, _, _, y) iconY = y; end;
+    Owner.Title.SetPoint = function (_, point, _, _, _, y)
+        if (point == "LEFT") then
+            titleY = y;
+        end
+    end;
+    Owner.GetEffectiveScale = function () return scale; end;
+    Owner.GetTop = function () return top; end;
+    Owner.SetPoint = function (_, _, _, _, _, y) pinnedTop = y; end;
+    _G.GetPhysicalScreenSize = function () return 2560, 1440; end;
+
+    UI:activateTheme("Blizzard");
+    local Style = UI:theme().Window;
+    local middle = Style.titleTop + (Style.titleHeight - Style.titleTop) / 2;
+
+    for _, value in ipairs({ .5, .64, .8, 1, 1.13, }) do
+        scale = value;
+        local pixel = UI:pixel(Owner);
+
+        local function isWhole(distance)
+            return math.abs(distance / pixel - math.floor(distance / pixel + .5)) < .0001;
+        end
+
+        for _, title in ipairs({ "Short", ("Long "):rep(12), }) do
+            Owner:title(title);
+
+            local textMiddle, iconMiddle = middle - iconY - titleY, middle - iconY;
+            check(isWhole(textMiddle - Owner.Title:GetStringHeight() / 2), "the title starts on a whole pixel");
+            check(isWhole(iconMiddle - Style.iconSize / 2), "so does the icon");
+            check(math.abs(textMiddle - iconMiddle) <= pixel / 2 + .0001, "the icon stays next to the title");
+            check(math.abs(middle - Style.titleY - textMiddle) <= pixel / 2 + .0001, "as high as the theme wants it");
+        end
+
+        for _, position in ipairs({ 500.2, 500.7, }) do
+            top = position;
+            UI:pinTopLeft(Owner);
+            check(isWhole(pinnedTop), "and the window itself");
+        end
+    end
+
+    _G.GetPhysicalScreenSize = nil;
+    UI:activateTheme("Obsidian");
+end);
+
+test("A dragged window saves the corner the game picked", function ()
+    local Owner = UI.Window("DraggedWindow");
+    local point = "RIGHT";
+    Owner.StopMovingOrSizing = function () end;
+    Owner.GetPoint = function () return point, UIParent, point, -20, 0; end;
+    Owner.SetPoint = function (_, newPoint) point = newPoint; end;
+
+    local Saved = {};
+    local set = GL.Settings.set;
+    GL.Settings.set = function (_, key, value) Saved[key] = value; end;
+    run(Owner, "OnDragStop");
+    GL.Settings.set = set;
+
+    equals(Saved["UI.DraggedWindow.Position.point"], "RIGHT", "saved");
+    equals(point, "TOPLEFT", "and then put on whole pixels");
 end);
 
 if (failures > 0) then

@@ -4591,6 +4591,12 @@ do
         button("Soft-reserves changed", function ()
             GL.SoftResSession:showChangedAlert({ "brakkus", "zhorax", });
         end);
+        button("Soft-reserve session ended", function ()
+            GL.SoftResSession:showReplacedAlert("Brakkus");
+        end);
+        button("Soft-reserve session taken over", function ()
+            GL.SoftResSession:showTakenOverAlert("Brakkus");
+        end);
         button("Softres link", function ()
             GL.Interface.SoftRes.LinkAlert:show("https://softres.it/raid/abc123", GL.User.fqn);
         end);
@@ -4702,8 +4708,9 @@ end
 Opens the real soft-reserve overview (Interface/SoftRes/Overview.lua) with fake soft-reserves for a simulated group,
 next to a panel that opens the importer (with a fake softres.it export to paste), the name fix dialog and switches
 between imported lists (full raid, nothing reserved, no hard-reserves, changed by hand) and sessions (open, hidden,
-locked, changed after the lock), as the host or as a player. Reserving, editing, locking and starting a session work,
-but nothing is saved, announced or broadcast. Closing restores your real soft-reserves.
+locked, changed after the lock), as the host, a player or the raid leader (only sessions, to replace someone else's).
+Reserving, editing, locking and starting a session work, but nothing is saved, announced or broadcast. Closing restores
+your real soft-reserves.
 
 /run Gargul.Test:themeSoftRes()
 /run Gargul.Test:themeSoftResClose()
@@ -4962,7 +4969,9 @@ do
         stub(GL.SoftResSession, "queueShare", function () end);
         stub(GL.SoftResSession, "close", function () end);
         stub(GL.SoftResSession, "queueAnnouncement", function () end);
-        stub(SoftRes, "userIsAllowedToBroadcast", function () return not State.isPlayer; end);
+        stub(GL.SoftResSession, "replace", function () end);
+        stub(GL.SoftResSession, "outranks", function () return State.isLeader == true; end);
+        stub(SoftRes, "userIsAllowedToBroadcast", function () return State.isLeader or not State.isPlayer; end);
         stub(GL.SoftResSession, "requestReserves", function (Self, Items, callback)
             GL:after(.5, nil, function ()
                 if (State) then
@@ -4996,15 +5005,31 @@ do
             return UI.Button(Window.Body):text(label):onClick(onClick);
         end
 
+        --- The raid leader only gets scenarios with a session of someone else
+        ---
+        ---@return nil
+        local function nextScenario()
+            repeat
+                State.scenarioIndex = State.scenarioIndex % #SCENARIOS + 1;
+            until (not State.isLeader or HAS_SESSION[SCENARIOS[State.scenarioIndex]]);
+        end
+
         button("Open overview", showOverview);
 
         local Scenario = button("", function ()
-            State.scenarioIndex = State.scenarioIndex % #SCENARIOS + 1;
+            nextScenario();
             showOverview();
             Window:refreshLabels();
         end);
         local Role = button("", function ()
-            State.isPlayer = not State.isPlayer;
+            -- Host, player, leader (a player who can replace the session)
+            State.isPlayer, State.isLeader = not State.isLeader, State.isPlayer and not State.isLeader;
+            if (State.isLeader and not HAS_SESSION[SCENARIOS[State.scenarioIndex]]) then
+                nextScenario();
+            end
+
+            GL.Interface.SoftRes.StartSession:close();
+            GL.Interface.SoftRes.Importer:close();
             showOverview();
             Window:refreshLabels();
         end);
@@ -5063,7 +5088,7 @@ do
 
         function Window:refreshLabels()
             Scenario:text(SCENARIOS[State.scenarioIndex]);
-            Role:text(State.isPlayer and "As a player" or "As the host");
+            Role:text(State.isLeader and "As the raid leader" or State.isPlayer and "As a player" or "As the host");
             Size:text(("Group size: %d"):format(GROUP_SIZES[State.sizeIndex]));
         end
 
@@ -6655,7 +6680,7 @@ do
             GL:success(("Award history preview: %s would be taken from %s"):format(Award.itemLink, tostring(Award.awardedTo)));
             GL.Events:fire("GL.ITEM_UNAWARDED", Award);
         end);
-        stub(GL.AwardedLoot, "editWinner", function (_, checksum, winner)
+        stub(GL.AwardedLoot, "editWinner", function (_, checksum, winner, _, Options)
             local Award = GL.DB.AwardHistory[checksum];
 
             if (not Award) then
@@ -6663,7 +6688,7 @@ do
             end
 
             Award.awardedTo = winner;
-            Award.winnerClass = nil;
+            Award.winnerClass = Constants.UnitClasses[Options and Options.classFile or ""];
             GL:success(("Award history preview: %s would go to %s"):format(Award.itemLink, tostring(winner)));
             GL.Events:fire("GL.ITEM_AWARD_EDITED", Award);
         end);
@@ -9562,6 +9587,7 @@ Test.Tools = {
     { label = "Comm loopback", description = "Hand addon messages to yourself straight to Gargul instead of the wire, like trial accounts always do", open = function () GL.Tests.Fakes.CommTransport:toggle(); end, },
     { label = "Virtual group", description = "Group up without a real group: invite, accept, kick, assist and leave. Comm messages go over whispers", open = function () GL.Interface.Tests.VirtualGroup:open(); end, close = function () GL.Interface.Tests.VirtualGroup:close(); end, },
     { label = "Whisper rate calibration", description = "Whispers your target, or whoever whispered you last. Sends 80 hidden whispers at rising rates, both sides print what arrived to /gl xda", open = function () GL.Tests.Tools.WhisperCalibration:start(); end, close = function () GL.Tests.Tools.WhisperCalibration:stop(); end, },
+    { label = "Import bug report", description = "Use someone's settings from their /gl bug output in a new settings profile. Close removes it and brings your own settings back", open = function () GL.Tests.Tools.BugReportImport:open(); end, close = function () GL.Tests.Tools.BugReportImport:close(); end, },
     { label = "Login tips", description = "Print every tip from the login message, nothing is saved", open = function () Test:welcomeTips(); end, },
     { label = "Locale labels", description = "List every locale label", open = function () Test.Locale:labels(); end, },
     { label = "Sort translations", description = "Output every translation sorted by label", open = function () Test.Locale:sortTranslations(); end, },

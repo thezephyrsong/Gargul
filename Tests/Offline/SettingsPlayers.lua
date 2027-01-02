@@ -3,10 +3,11 @@
         Scripts/bin/lua5.1 Tests/Offline/SettingsPlayers.lua
 
     Loads the real quality rows and item rules of the Gargul Master Loot and PackMule pages, PackMule itself and the
-    UI library with fake frames. Covers picking Specific players, typing names, how one of them is picked, switching
+    UI library with fake frames. Covers picking Specific players, typing names and classes, how one of them is picked, switching
     back, refreshing while typing, resetting, how the setting is described, picking another rule while typing, new
     PackMule item and name rules for specific players, renaming name rules (Auto roll's too), lists without rules and
-    what "Check an item" says about Gargul Master Loot. Not part of the TOC.
+    what "Check an item" says about Gargul Master Loot, and rules grouped by the instance their items drop in. Not part of
+    the TOC.
 ]]
 
 local ROOT = arg[1] or (arg[0]:match("^(.*)[/\\]Tests[/\\]Offline[/\\]") or ".");
@@ -352,6 +353,83 @@ test("Recipes can go to specific players too", function ()
     equals(Stored[id], "players:!Bob", "saved");
 end);
 
+test("Classes can be picked next to the names", function ()
+    Stored = { [ID] = "players:!Bob", };
+    local Parts = build(ID);
+    local Classes = Parts.Selects[3];
+    check(Classes:IsVisible(), "shown with the names");
+    check(not next(Classes:getValue()), "nothing ticked without classes");
+
+    Classes:choose("PRIEST");
+    equals(Stored[ID], "players:!Bob,!PRIEST", "added to the end and saved");
+    equals(Parts.Names:getText(), "Bob, PRIEST", "shown in the names");
+
+    Classes:choose("HUNTER");
+    Classes:choose("PRIEST");
+    equals(Stored[ID], "players:!Bob,!HUNTER", "unticking removes it");
+
+    local Again = build(ID);
+    check(Again.Selects[3]:getValue().HUNTER, "ticked when it's opened again");
+end);
+
+test("Classes can be typed in capitals, a player called Hunter stays a player", function ()
+    Stored = { [ID] = "players:", };
+    local Parts = build(ID);
+    local Classes = Parts.Selects[3];
+
+    typeNames(Parts, "Hunter, MAGE");
+    check(Classes:getValue().MAGE and not Classes:getValue().HUNTER, "the typed class is ticked while typing");
+    submit(Parts);
+    equals(Stored[ID], "players:!Hunter,!MAGE", "saved");
+
+    local Names = GL.PackMule:targetPlayers("!Hunter,!MAGE");
+    equals(GL.PackMule:classToken(Names[1]), nil, "Hunter is a player");
+    equals(GL.PackMule:classToken(Names[2]), "MAGE", "MAGE is a class");
+end);
+
+test("Classes are described in the player's language", function ()
+    local Setting = findDefinition(ID);
+    local Rows = SettingsWindow.Rows;
+    local Localized, tocVersion = _G.LOCALIZED_CLASS_NAMES_MALE, GL.tocVersion;
+    _G.LOCALIZED_CLASS_NAMES_MALE, GL.tocVersion = { HUNTER = "Jäger", PRIEST = "Priester", }, 11508;
+
+    equals(Rows:describeValue(Setting, Mode.playersAction("!Hunter,!HUNTER,!PRIEST")), "First one available: Hunter, Jäger, Priester", "names");
+
+    local Options = build(ID).Selects[3].Options;
+    local Texts = {};
+    for _, Option in ipairs(Options) do
+        table.insert(Texts, Option.name);
+    end
+    check(Options[1].text:find("|c", 1, true) == 1, "in class colors");
+    equals(table.concat(Texts, " "), "DRUID Jäger MAGE PALADIN Priester ROGUE SHAMAN WARLOCK WARRIOR", "the picker, sorted by name");
+
+    _G.LOCALIZED_CLASS_NAMES_MALE, GL.tocVersion = Localized, tocVersion;
+end);
+
+test("Only the classes a client has can be picked or typed", function ()
+    local tocVersion = GL.tocVersion;
+    local function classes(version)
+        GL.tocVersion = version;
+        return table.concat(GL.PackMule:classes(), " ");
+    end
+
+    local original = "WARRIOR PALADIN HUNTER ROGUE PRIEST SHAMAN MAGE WARLOCK DRUID";
+    equals(classes(11508), original, "Era");
+    equals(classes(20505), original, "The Burning Crusade");
+    equals(classes(30405), "WARRIOR PALADIN HUNTER ROGUE PRIEST DEATHKNIGHT SHAMAN MAGE WARLOCK DRUID", "Wrath");
+    equals(classes(50503), "WARRIOR PALADIN HUNTER ROGUE PRIEST DEATHKNIGHT SHAMAN MAGE WARLOCK MONK DRUID", "Mists");
+    equals(classes(110200), "WARRIOR PALADIN HUNTER ROGUE PRIEST DEATHKNIGHT SHAMAN MAGE WARLOCK MONK DRUID DEMONHUNTER EVOKER", "Retail");
+
+    GL.tocVersion = 11508;
+    equals(GL.PackMule:classToken("DEATHKNIGHT"), nil, "no death knights in Era");
+    equals(#build(ID).Selects[3].Options, 9, "or in its picker");
+    GL.tocVersion = 50503;
+    equals(GL.PackMule:classToken(" MONK "), "MONK", "monks in Mists");
+    equals(#build(ID).Selects[3].Options, 11, "and in its picker");
+
+    GL.tocVersion = tocVersion;
+end);
+
 --[[ PACKMULE ]]
 
 test("PackMule still saves its players", function ()
@@ -379,7 +457,7 @@ end);
 
 test("How to separate names stays visible while typing", function ()
     local accent = "|c" .. UI:hex(UI:color("accent"));
-    local hint = ("Player names, separated by commas. %sME|r is you, %sDISENCHANTER|r is your disenchanter"):format(accent, accent);
+    local hint = ("Player names or classes like %sHUNTER|r, separated by commas. %sME|r is you, %sDISENCHANTER|r is your disenchanter"):format(accent, accent, accent);
     local customHint = "Player names and placeholders, separated by commas";
 
     autoLootTarget = "!Bob";
@@ -415,21 +493,28 @@ end);
 
 local RULES = "GargulMasterLoot.ItemRules";
 
---- The item rule list of a page: a row per item, and the editor for the selected rule below it
-local function buildRules(id)
-    local Parts = build(id);
-    local ListRow = {};
+--- The rows of the list that show a rule, rows are reused so look them up again after every change
+local function ruleRows()
+    local Rows, Seen = {}, {};
 
     for _, Made in ipairs(Widgets) do
-        local Parent = Made.Widget:GetParent();
-        if (Parent and Parent.Remove and Parent.Item) then
-            ListRow[Parent.Item.name] = Parent;
+        local Row = Made.Widget:GetParent();
+        if (Row and Row.Remove and Row.Item and not Row.Item.isEditor and Row:IsShown() and not Seen[Row]) then
+            Seen[Row] = true;
+            table.insert(Rows, Row);
         end
     end
 
-    function Parts.row(name)
-        for _, Row in pairs(ListRow) do
-            if (Row.Item and Row.Item.name == name) then return Row; end
+    return Rows;
+end
+
+--- The item rule list of a page: a row per item, and the editor for the selected rule under it
+local function buildRules(id)
+    local Parts = build(id);
+
+    function Parts.row(name, itemID)
+        for _, Row in ipairs(ruleRows()) do
+            if (Row.Item.name == name and (not itemID or Row.Item.itemID == itemID)) then return Row; end
         end
     end
 
@@ -516,21 +601,17 @@ end);
 test("Items with the same name but other values are edited one by one", function ()
     Stored = { [RULES] = { [100] = "players:!Bob", [101] = "players:!Alice", }, };
     local Parts = buildRules(RULES);
-    local Rows = {};
-    for _, Made in ipairs(Widgets) do
-        local Row = Made.Widget:GetParent();
-        if (Row and Row.Remove and Row.Item and Row.Item.name == "Sword") then Rows[Row.Item.itemID] = Row; end
-    end
+    local function sword(itemID) return Parts.row("Sword", itemID); end
 
-    check(Rows[100] and Rows[101], "a row for each");
-    Rows[101]:Click();
+    check(sword(100) and sword(101), "a row for each");
+    sword(101):Click();
     equals(Parts.Names:getText(), "Alice", "the names of the one that was clicked");
     Parts.Row:refresh();
     equals(Parts.Names:getText(), "Alice", "still after a refresh");
-    Rows[100]:Click();
+    sword(100):Click();
     equals(Parts.Names:getText(), "Bob", "and of the other");
 
-    Rows[101]:Click();
+    sword(101):Click();
     typeNames(Parts, "Bob");
     submit(Parts);
     equals(Stored[RULES][101], "players:!Bob", "saved for that one");
@@ -548,6 +629,151 @@ test("Removing a rule while typing its names doesn't bring it back", function ()
     equals(Stored[RULES][100], nil, "sword");
     equals(Stored[RULES][200], "random", "ring");
     check(not Parts.Names:IsVisible(), "names hidden");
+end);
+
+--- The list row a widget is in, and the editor panel when that's the row under a rule
+local function rowOf(Widget)
+    local Child, Frame = nil, Widget;
+    while (Frame and not Frame.Item) do
+        Child, Frame = Frame, Frame:GetParent();
+    end
+
+    return Frame, Child;
+end
+
+test("The names open right under the clicked rule, in the list", function ()
+    Stored = { [RULES] = { [100] = "players:!Bob", [200] = "players:!Alice", [101] = "self", }, };
+    local Parts = buildRules(RULES);
+
+    Parts.row("Ring"):Click();
+    local Row = rowOf(Parts.Names);
+    check(Row and Row.Item.isEditor and Parts.Names:IsVisible(), "in the list");
+    equals(Row.index, Parts.row("Ring").index + 1, "right under the ring");
+    equals(Parts.Names:getText(), "Alice", "its names");
+
+    Parts.row("Sword", 100):Click();
+    equals(rowOf(Parts.Names).index, Parts.row("Sword", 100).index + 1, "moves along to the next rule that's clicked");
+    equals(Parts.Names:getText(), "Bob", "with its names");
+
+    Parts.row("Sword", 100).Selects[1]:choose("self");
+    check(not Parts.Names:IsVisible(), "gone once the rule doesn't need names");
+    for _, Row in ipairs(ruleRows()) do
+        check(Row.Remove:IsShown() and Row.Name:IsShown(), "every rule still shows: " .. tostring(Row.Item.name));
+    end
+    local List = Parts.row("Ring").List;
+    for _, Entry in ipairs(List.Items) do
+        check(not Entry.isEditor, "no empty row left behind");
+    end
+end);
+
+test("The editor's row has no rule parts and is as tall as the editor", function ()
+    Stored = { [RULES] = { [100] = "players:!Bob", [200] = "random", }, };
+    local Parts = buildRules(RULES);
+    Parts.row("Sword"):Click();
+    UI:flush();
+
+    local Row, Editor = rowOf(Parts.Names);
+    check(not Row:IsMouseEnabled(), "can't be clicked");
+    check(not Row.Remove:IsShown() and not Row.Name:IsShown() and not Row.Selects[1]:IsShown() and not Row.Icon:IsShown(), "no rule parts");
+    check(Editor:GetHeight() > Parts.row("Ring"):GetHeight(), "taller than a rule");
+    equals(Row:GetHeight(), Editor:GetHeight(), "the row fits the editor");
+end);
+
+test("Picking a rule at the bottom of the list scrolls its editor into view", function ()
+    local Rules = {};
+    for itemID = 300, 311 do
+        Items[itemID], Rules[itemID] = ("Item %d"):format(itemID), "players:!Bob";
+    end
+    Stored = { [RULES] = Rules, };
+    local Parts = buildRules(RULES);
+    local List = Parts.row("Item 300").List;
+    equals(List.offset, 0, "at the top");
+
+    Parts.row("Item 309"):Click();
+    check(Parts.Names:IsVisible(), "the editor shows");
+    equals(List.offset, 1, "scrolled just far enough");
+    check(Parts.row("Item 309"), "and the rule is still there");
+
+    for itemID = 300, 311 do
+        Items[itemID] = nil;
+    end
+end);
+
+--- Like the game: the edit box that has the keyboard
+local function trackKeyboardFocus(Parts)
+    _G.GetCurrentKeyBoardFocus = function ()
+        return Parts.Names.hasFocus and Parts.Names.EditBox or nil;
+    end;
+end
+
+test("The editor keeps what's typed when the rules above it change", function ()
+    Stored = { [RULES] = { [100] = "players:!Bob", }, };
+    local Parts = buildRules(RULES);
+    trackKeyboardFocus(Parts);
+    Parts.row("Sword"):Click();
+    typeNames(Parts, "Bob, Carl");
+
+    Stored[RULES][200] = "random";
+    Parts.Row:refresh();
+    equals(Parts.row("Ring").index, 1, "a new rule above it");
+    check(Parts.Names.hasFocus and Parts.Names:IsVisible(), "still typing");
+    equals(rowOf(Parts.Names).index, Parts.row("Sword").index + 1, "under its own rule");
+    equals(Parts.Names:getText(), "Bob, Carl", "what's typed");
+    equals(Stored[RULES][100], "players:!Bob", "not saved yet");
+    _G.GetCurrentKeyBoardFocus = nil;
+end);
+
+test("Scrolling the editor away saves what's typed", function ()
+    local Rules = {};
+    for itemID = 300, 311 do
+        Items[itemID], Rules[itemID] = ("Item %d"):format(itemID), "players:!Bob";
+    end
+    Stored = { [RULES] = Rules, };
+    local Parts = buildRules(RULES);
+    trackKeyboardFocus(Parts);
+    Parts.row("Item 300"):Click();
+    typeNames(Parts, "Carl");
+
+    Parts.row("Item 305").List:scrollBy(-3);
+    check(not Parts.Names:IsVisible() and not Parts.Names.hasFocus, "gone, and so is the keyboard");
+    equals(Stored[RULES][300], "players:!Carl", "saved");
+
+    Parts.row("Item 305").List:scrollBy(3);
+    check(Parts.Names:IsVisible(), "back when it scrolls into view");
+    equals(Parts.Names:getText(), "Carl", "with the names");
+
+    _G.GetCurrentKeyBoardFocus = nil;
+    for itemID = 300, 311 do
+        Items[itemID] = nil;
+    end
+end);
+
+test("A new rule the filter hides still opens its names", function ()
+    Stored = { [RULES] = { [200] = "random", }, };
+    local Parts = buildRules(RULES);
+    local onItemLoadDo, itemIDsNamed = GL.onItemLoadDo, GL.ItemDataManager.itemIDsNamed;
+    GL.onItemLoadDo = function (_, IDs, callback) if (type(IDs) == "table") then callback({ { name = Items[IDs[1]], }, }); end end;
+    GL.ItemDataManager.itemIDsNamed = function (_, name) return name == "Sword" and { 100, 101, } or { 200, }; end;
+
+    Frames.type(Parts.Inputs[2], "ring");
+    Parts.Selects[1]:choose("players");
+    pickItem(100);
+    equals(Parts.Inputs[2]:getText(), "", "the filter is cleared");
+    check(Parts.row("Sword") and Parts.Names:IsVisible() and Parts.Names.hasFocus, "the names show, ready to type");
+    equals(rowOf(Parts.Names).index, Parts.row("Sword").index + 1, "under the new rule");
+
+    GL.onItemLoadDo, GL.ItemDataManager.itemIDsNamed = onItemLoadDo, itemIDsNamed;
+end);
+
+test("The names get their own line, the dropdowns go below them", function ()
+    Stored = { [ID] = "players:!Bob", };
+    local Parts = build(ID);
+    local Line = Parts.Mode:GetParent();
+
+    check(Parts.Names:GetParent() ~= Line, "names on their own line");
+    equals(Parts.Selects[3]:GetParent(), Line, "classes next to how one is picked");
+    equals(Line.Children[1], Parts.Selects[3], "classes first");
+    equals(Parts.Names:GetParent().Children[1], Parts.Names, "the names above the dropdowns");
 end);
 
 test("PackMule's item rules still take players, also when another rule is picked while typing", function ()
@@ -671,9 +897,8 @@ local function buildNameRules(id)
     end
 
     function Parts.row(name)
-        for _, Made in ipairs(Widgets) do
-            local Row = Made.Widget:GetParent();
-            if (Row and Row.Remove and Row.Item and Row.Item.name == name) then return Row; end
+        for _, Row in ipairs(ruleRows()) do
+            if (Row.Item.name == name) then return Row; end
         end
     end
 
@@ -794,10 +1019,10 @@ end);
 test("The list shows players while they're typed", function ()
     local target = useMuleRules({ { item = "*Bolt*", target = "!Bob", }, { item = "*Plans*", target = "!Carl", }, { item = "*Silk*", target = "!Bob,RR", }, });
     local Parts = buildNameRules("autoLoot.nameRules");
-    local Row = Parts.row("*Bolt*");
-    local function shows(text, message) equals(Row.Count:getText(), text, message); end
+    local name = "*Bolt*";
+    local function shows(text, message) equals(Parts.row(name).Count:getText(), text, message); end
 
-    Row:Click();
+    Parts.row(name):Click();
     typeNames(Parts, "Bob, De");
     shows("First one available: Bob, De", "PackMule, halfway a name");
     typeNames(Parts, "Bob, Dennis, ME");
@@ -814,8 +1039,8 @@ test("The list shows players while they're typed", function ()
     equals(target("*Bolt*"), "!Alice", "saved");
     shows("First one available: Alice", "after saving");
 
-    Row = Parts.row("*Silk*");
-    Row:Click();
+    name = "*Silk*";
+    Parts.row(name):Click();
     local Custom = Parts.Inputs[5];
     Custom:focus();
     Frames.type(Custom, "!Bob,ME,RR");
@@ -826,8 +1051,8 @@ test("The list shows players while they're typed", function ()
 
     Stored = { [RULES] = { [100] = "players:!Bob", [200] = "random", }, };
     Parts = buildRules(RULES);
-    Row = Parts.row("Sword");
-    Row:Click();
+    name = "Sword";
+    Parts.row(name):Click();
     typeNames(Parts, "Bob, Alice");
     shows("First one available: Bob, Alice", "Gargul Master Loot");
     equals(Stored[RULES][100], "players:!Bob", "Gargul Master Loot isn't saved yet");
@@ -839,10 +1064,10 @@ end);
 test("Clicking in the list while typing does what you clicked, not something for the rule that moved there", function ()
     local target = useMuleRules({ { item = "*Bolt*", target = "SELF", }, { item = "*Plans*", target = "DE", }, { item = "*Silk*", target = "RR", }, });
     local Parts = buildNameRules("autoLoot.nameRules");
-    local Plans = Parts.row("*Plans*");
 
     -- Saving "Zeal" moves Bolt from the first row to the last, so every other rule moves up
     Parts.row("*Bolt*"):Click();
+    local Plans = Parts.row("*Plans*");
     Parts.Name:focus();
     Frames.type(Parts.Name, "Zeal");
     check(Plans.List, "a row knows its list");
@@ -1008,6 +1233,194 @@ test("Check an item says what happens and what decided it", function ()
     equals(said({ id = 200, quality = 5, }), "Assign: you pick who gets it / Decided by: Legendary items are assigned by hand unless they have an item rule", "legendary");
     equals(said({ id = 300, quality = 4, }), "Assign: you pick who gets it / Decided by: Items that can't be traded are skipped", "untradable");
 end);
+
+--[[ GROUPED BY INSTANCE ]]
+
+local CuratedItems = { [301] = "Core Leggings", [302] = "Core Helm", [303] = "Ony Cloak", [304] = "Ony Ring", [305] = "Lava Core", };
+GL.Data.Loot = {
+    { id = 409, name = "Molten Core", isRaid = true, icon = 136346, Bosses = { { name = "Lucifron", Items = { 301, 302, 305, }, }, }, },
+    { id = 249, name = "Onyxia's Lair", isRaid = true, Bosses = { { name = "Onyxia", Items = { 303, 304, }, }, }, },
+};
+GL.after, GL.cancelTimer = function () end, function () end;
+Frames.load(ROOT, "Classes/LootTables.lua", GL);
+for itemID, name in pairs(CuratedItems) do
+    Items[itemID] = name;
+    GL.LootTables._Names[itemID] = name;
+end
+GL.LootTables._loaded = true;
+
+--- What the list shows, top to bottom: "# heading (rules)" or the rule's name
+local function shown(Parts)
+    local Rows, Seen = {}, {};
+
+    for _, Made in ipairs(Widgets) do
+        local Row = Made.Widget:GetParent();
+        if (Row and Row.Remove and Row.Item and Row:IsShown() and not Seen[Row]) then
+            Seen[Row] = true;
+            table.insert(Rows, Row);
+        end
+    end
+    table.sort(Rows, function (a, b) return a.index < b.index; end);
+
+    local Lines = {};
+    for _, Row in ipairs(Rows) do
+        table.insert(Lines, Row.Item.isHeading and ("# %s (%s)"):format(Row.Item.label, Row.Count:getText()) or Row.Item.name);
+    end
+
+    return table.concat(Lines, " | "), Rows;
+end
+
+--- Give every list the same rules: items for the item lists, name patterns for the name lists
+local function useRules(itemIDs, patterns)
+    local MuleRules, RollItems, RollNames, MasterItems = {}, {}, {}, {};
+
+    for _, itemID in ipairs(itemIDs) do
+        table.insert(MuleRules, { item = tostring(itemID), target = "SELF", });
+        RollItems[itemID] = { gargul = "need", group = "need", };
+        MasterItems[itemID] = "self";
+    end
+    for _, pattern in ipairs(patterns or {}) do
+        table.insert(MuleRules, { item = pattern, target = "SELF", });
+        table.insert(RollNames, { name = pattern, action = "greed", appliesTo = "both", });
+    end
+
+    useMuleRules(MuleRules);
+    GL.AutoRoll = { itemRules = function () return RollItems; end, nameRules = function () return RollNames; end, };
+    Stored = { [RULES] = MasterItems, };
+
+    return RollItems;
+end
+
+local ITEM_LISTS = { "autoLoot.itemRules", "autoRoll.itemRules", RULES, };
+local NAME_LISTS = { "autoLoot.nameRules", "autoRoll.nameRules", };
+
+test("Item rules are grouped by instance in every list", function ()
+    useRules({ 301, 302, 303, 100, });
+
+    for _, id in ipairs(ITEM_LISTS) do
+        equals(shown(build(id)), "# Molten Core (2 rules) | Core Helm | Core Leggings | # Other (2 rules) | Ony Cloak | Sword", id);
+    end
+end);
+
+test("No headings without an instance that has 2 rules", function ()
+    useRules({ 301, 303, 100, });
+
+    for _, id in ipairs(ITEM_LISTS) do
+        equals(shown(build(id)), "Core Leggings | Ony Cloak | Sword", id);
+    end
+end);
+
+test("An Auto roll item shown as two rows is one rule", function ()
+    local RollItems = useRules({ 301, 303, });
+    RollItems[301] = { gargul = "need", group = "greed", };
+
+    local list = shown(build("autoRoll.itemRules"));
+    equals(list, "Core Leggings | Core Leggings | Ony Cloak", "no heading for a single item");
+
+    RollItems[302] = { gargul = "need", group = "need", };
+    equals(shown(build("autoRoll.itemRules")), "# Molten Core (2 rules) | Core Helm | Core Leggings | Core Leggings | # Other (1 rule) | Ony Cloak", "two items do get one");
+end);
+
+test("Items sharing a name from several instances go under Other", function ()
+    Items[306], CuratedItems[306] = "Core Helm", "Core Helm";
+    GL.Data.Loot[2].Bosses[1].Items[3] = 306;
+    GL.LootTables._InstanceOf, GL.LootTables._Names[306] = nil, "Core Helm";
+    useRules({ 301, 302, 305, 306, });
+
+    equals(shown(build(RULES)), "# Molten Core (2 rules) | Core Leggings | Lava Core | # Other (1 rule) | Core Helm", "the helm drops in both");
+
+    Items[306], CuratedItems[306], GL.Data.Loot[2].Bosses[1].Items[3], GL.LootTables._Names[306] = nil, nil, nil, nil;
+    GL.LootTables._InstanceOf = nil;
+end);
+
+test("Name rules are grouped by the items they match", function ()
+    useRules({}, { "*Core*", "Core Leggings", "*Ony*", "*o*", });
+
+    for _, id in ipairs(NAME_LISTS) do
+        equals(shown(build(id)), "# Molten Core (2 rules) | *Core* | Core Leggings | # Other (2 rules) | *o* | *Ony*", id);
+    end
+end);
+
+test("Name rules are grouped once the curated names loaded", function ()
+    useRules({}, { "*Core*", "Core Leggings", "*Ony*", });
+    local Names, Waiting = GL.LootTables._Names, {};
+    GL.LootTables._Names, GL.LootTables._loaded = {}, false;
+    GL.LootTables.whenLoaded = function (_, callback) table.insert(Waiting, callback); end;
+
+    local Parts = build("autoLoot.nameRules");
+    equals(shown(Parts), "*Core* | *Ony* | Core Leggings", "not yet");
+    shown(build("autoLoot.nameRules"));
+    equals(#Waiting, 1, "waits for the names once");
+
+    GL.LootTables._Names, GL.LootTables._loaded = Names, true;
+    Waiting[1]();
+    equals(shown(Parts), "# Molten Core (2 rules) | *Core* | Core Leggings | # Other (1 rule) | *Ony*", "grouped when they're in");
+    GL.LootTables.whenLoaded = nil;
+end);
+
+test("The filter hides rules and empty groups, headings can't be picked or removed", function ()
+    useRules({ 301, 302, 303, 100, });
+    local Parts = build(RULES);
+
+    Frames.type(Parts.Inputs[2], "helm");
+    equals(shown(Parts), "# Molten Core (2 rules) | Core Helm", "only the group with a match");
+    Frames.type(Parts.Inputs[2], "cloak");
+    equals(shown(Parts), "# Other (2 rules) | Ony Cloak", "the cloak stays under Other");
+    Frames.type(Parts.Inputs[2], "");
+
+    local _, Rows = shown(Parts);
+    local Heading = Rows[1];
+    check(Heading.Item.isHeading and not Heading:IsMouseEnabled(), "a heading can't be clicked");
+    check(not Heading.Remove:IsShown() and not Heading.Selects[1]:IsShown() and not Heading.Icon:IsShown(), "or removed and has no dropdown");
+    check(Rows[2]:IsMouseEnabled() and Rows[2].Remove:IsShown() and Rows[2].Icon:IsShown(), "rules can");
+end);
+
+test("Headings show the instance's icon, Other has none", function ()
+    useRules({ 301, 302, 303, 100, }, { "*Core*", "Core Leggings", "*o*", });
+
+    for _, id in ipairs({ RULES, "autoLoot.nameRules", }) do
+        local _, Rows = shown(build(id));
+        local Heading, Other = Rows[1], nil;
+        for _, Row in ipairs(Rows) do
+            if (Row.Item.key == "heading:other") then Other = Row; end
+        end
+
+        check(Heading.HeadingIcon and Heading.HeadingIcon:IsShown() and Heading.HeadingIcon.Icon:GetTexture() == 136346, id .. ": Molten Core's icon");
+        check(Other and not (Other.HeadingIcon and Other.HeadingIcon:IsShown()), id .. ": none for Other");
+        check(not (Rows[2].HeadingIcon and Rows[2].HeadingIcon:IsShown()), id .. ": none on rules");
+        check(not (Heading.HeadingLine and Heading.HeadingLine:IsShown()), id .. ": no line above the first heading");
+        check(Other.HeadingLine and Other.HeadingLine:IsShown(), id .. ": a line above the next one");
+        check(not (Rows[2].HeadingLine and Rows[2].HeadingLine:IsShown()), id .. ": none above rules");
+        check(Heading:GetHeight() > Rows[2]:GetHeight(), id .. ": headings are taller, so they stand apart from the rules");
+    end
+end);
+
+test("The filter finds rules by the instance their items drop in", function ()
+    useRules({ 301, 302, 303, 100, }, { "*Core*", "Core Leggings", "*Ony*", });
+    GL.LootTables.translate = function (_, english) return english == "Molten Core" and "Geschmolzener Kern" or english; end;
+
+    local Parts = build(RULES);
+    local Filter = Parts.Inputs[2];
+    check(Filter.Placeholder:GetText() == "Filter by name, ID or instance", "the placeholder says so");
+    check(Filter:GetWidth() >= Filter:placeholderWidth() and Filter:placeholderWidth() > UI:textWidth(Filter.Placeholder),
+        "the filter is wide enough to show all of it, next to its search icon");
+    Frames.type(Parts.Inputs[2], "kern");
+    equals(shown(Parts), "# Geschmolzener Kern (2 rules) | Core Helm | Core Leggings", "by the translated name");
+    Frames.type(Parts.Inputs[2], "molten");
+    equals(shown(Parts), "# Geschmolzener Kern (2 rules) | Core Helm | Core Leggings", "and the English one");
+    Frames.type(Parts.Inputs[2], "onyx");
+    equals(shown(Parts), "# Other (2 rules) | Ony Cloak", "an instance without its own group");
+    Frames.type(Parts.Inputs[2], "");
+
+    Parts = build("autoLoot.nameRules");
+    Frames.type(Parts.Inputs[2], "kern");
+    equals(shown(Parts), "# Geschmolzener Kern (2 rules) | *Core* | Core Leggings", "name rules too");
+    Frames.type(Parts.Inputs[2], "");
+    GL.LootTables.translate = nil;
+end);
+
+GL.Data.Loot = nil;
+GL.LootTables = nil;
 
 if (failures > 0) then
     print(("%d check(s) failed"):format(failures));

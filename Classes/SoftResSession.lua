@@ -12,6 +12,9 @@ local CommActions = Constants.Comm.Actions; ---@type CommActions
 local GENERATED_ID_PREFIX = "gargul-"; -- Lists that don't come from softres.it
 local MAX_ITEMS_PER_PLAYER = 40;
 local TAKEN_OVER_TIMEOUT = 5;
+local TAKE_OVER_REVISIONS = 1000; -- More than the previous host can be ahead with changes we didn't get yet
+local REPLACED_KEY = "Utility.ReplacedSoftResSessions";
+local REPLACED_EXPIRES_AFTER = 604800; -- A week
 
 --- Soft-reserve sessions: players change their reserves in-game, the host's copy is the only one that counts.
 --- Reserves stay in DB.SoftRes.SoftReserves. Next to it: Session (state), Changes (per player, what differs from the
@@ -23,6 +26,7 @@ local TAKEN_OVER_TIMEOUT = 5;
 ---@field AskedOwn table<string, boolean> Sessions we already asked our own reserves for
 ---@field Searches table<string, table> The last whispered item search per player
 ---@field Offer table|nil Someone else's list, waiting for our answer
+---@field TakenOver table|nil { session, from, at, Changed, } The session we took over, its previous host may still have changes for us
 ---@field ShareCache table|nil
 ---@field QueuedAlerts table<string, table>
 ---@field Internals table What SoftResSharing.lua and SoftResAnnouncements.lua need from here
@@ -32,6 +36,7 @@ local Session = {
     AskedOwn = {},
     Searches = {},
     Offer = nil,
+    TakenOver = nil,
     ShareCache = nil,
     QueuedAlerts = {},
 };
@@ -59,7 +64,7 @@ function Session:resume()
         -- Someone may have taken over while we were gone, they answer with their list
         GL.CommMessage.new({
             action = CommActions.broadcastSoftResSession,
-            content = { id = DB:get("SoftRes.MetaData.id"), resumed = true, revision = self:revision(), },
+            content = { id = DB:get("SoftRes.MetaData.id"), session = self:current().id, resumed = true, revision = self:revision(), },
             channel = "GROUP",
         }):send();
 
@@ -149,6 +154,7 @@ end
 Session.Internals = {
     MAX_ITEMS_PER_PLAYER = MAX_ITEMS_PER_PLAYER,
     countItems = countItems,
+    sameItems = sameItems,
     toClass = toClass,
     toPositiveInteger = toPositiveInteger,
 };
@@ -180,7 +186,30 @@ function Session:isHost()
     return State ~= nil and GL:playerNamesMatch(State.host, GL.User.fqn);
 end
 
---- Was the session created on this account? Those are never replaced or cleared without asking
+--- Is the host in our group? Without them nobody can reserve anything. Our own session also counts without a group
+---
+---@return boolean
+function Session:isHostHere()
+    local State = self:current();
+
+    return State ~= nil and (self:isHost() or (GL.User.isInGroup and GL.User:unitInGroup(State.host)));
+end
+
+--- Can we reserve items right now?
+---
+---@return boolean
+function Session:canReserve()
+    return self:isOpen() and self:isHostHere();
+end
+
+--- Is this what's left of a hidden session from another group? It only has our own reserves, so there's nothing to show
+---
+---@return boolean
+function Session:isLeftover()
+    return DB:get("SoftRes.MetaData.partial") == true and not self:isHostHere();
+end
+
+--- Was the session created on this account? Those are only replaced without asking by someone who outranks us
 ---
 ---@return boolean
 function Session:isOwn()
@@ -267,7 +296,7 @@ function Session:hidesReserves()
     return self:current() ~= nil and self:isHidden();
 end
 
---- Take over from a host who left. A hidden session can't be: only the host knows all reserves
+--- Can we run someone else's session? Not a hidden one: only the host knows all reserves
 ---
 ---@return boolean
 function Session:canTakeOver()
@@ -275,6 +304,66 @@ function Session:canTakeOver()
         and not self:isHost()
         and self:knowsAllReserves()
         and SoftRes:userIsAllowedToBroadcast();
+end
+
+--- Whose soft-reserves win: the leader's, then the master looter's, then an assistant's. 0 for anyone else
+---
+---@param name string
+---@return number
+local function rankOf(name)
+    if (not GL.User.isInGroup) then
+        return 0;
+    end
+
+    local isLead, isMasterLooter, hasAssist;
+    if (GL:playerNamesMatch(name, GL.User.fqn)) then
+        isLead, isMasterLooter, hasAssist = GL.User.isLead, GL.User.isMasterLooter, GL.User.hasAssist;
+    else
+        name = GL:formatPlayerName(name);
+        isLead, isMasterLooter, hasAssist = GL.Player:hasLead(name), GL.Player:isMasterLooter(name), GL.Player:hasAssist(name);
+    end
+
+    return isLead and 3 or isMasterLooter and 2 or hasAssist and 1 or 0;
+end
+
+---@param name string
+---@param otherName string
+---@return boolean
+function Session:outranks(name, otherName)
+    return rankOf(name) > rankOf(otherName);
+end
+
+--- Can we import over someone else's session? Only when we outrank the host, or when they're not here
+---
+---@return boolean
+function Session:canReplace()
+    local State = self:current();
+
+    return State ~= nil
+        and not self:isHost()
+        and (not self:isHostHere() or self:outranks(GL.User.fqn, State.host));
+end
+
+--- Does a session we start continue with the list we have? If not it starts empty, e.g. in place of someone else's
+---
+---@return boolean
+function Session:startsWithList()
+    return SoftRes:available() and not self:isLeftover() and not self:canReplace();
+end
+
+--- What to ask before the current list is replaced, nil when nothing is lost
+---
+---@return string|nil
+function Session:replaceQuestion()
+    if (not self:hasInGameData() or self:isLeftover()) then
+        return;
+    end
+
+    if (self:canReplace() and self:isHostHere()) then
+        return (L["This ends the session of %s, everything players reserved in it is lost. Do you want to continue?"]):format(GL:formatPlayerName(self:current().host, { colorize = true, }));
+    end
+
+    return L["This replaces your current soft-reserves and every change made in-game. Do you want to continue?"];
 end
 
 --- Without assist others ignore what we send, so locking or unlocking would only change our own copy
@@ -327,6 +416,10 @@ end
 function Session:stateText()
     if (not self:isOpen()) then
         return L["Soft-reserves are locked"];
+    end
+
+    if (not self:isHostHere()) then
+        return L["You're not in the host's group"];
     end
 
     local seconds = self:secondsLeft();
@@ -525,6 +618,10 @@ function Session:store(name, Items, by, viaAddon)
     local Before = self:entryFor(key);
     local BeforeItems = Before and GL:cloneTable(Before.Items) or {};
 
+    if (self.TakenOver) then
+        self.TakenOver.Changed[key] = true;
+    end
+
     if (sameItems(BeforeItems, Items)) then
         return false;
     end
@@ -640,7 +737,7 @@ function Session:refusal(name, Items, fqn)
         return { code = "locked", };
     end
 
-    if (not GL.User:unitInGroup(fqn or name)) then
+    if (not self:isHostHere() or not GL.User:unitInGroup(fqn or name)) then
         return { code = "notInGroup", };
     end
 
@@ -797,7 +894,7 @@ local function applyRules(State, Options)
     end
 end
 
---- Open the current list for changes, or start with an empty one
+--- Open the current list for changes, or start with an empty one. Ends someone else's session if we can replace it
 ---
 ---@param Options table See applyRules
 ---@return boolean
@@ -807,7 +904,13 @@ function Session:start(Options)
         return false;
     end
 
-    if (DB:get("SoftRes.MetaData.partial")) then
+    local Replaced = self:canReplace() and self:current() or nil;
+    local replacedID = DB:get("SoftRes.MetaData.id");
+
+    if (not self:startsWithList()) then
+        self:close();
+        DB:set("SoftRes", {});
+    elseif (DB:get("SoftRes.MetaData.partial")) then
         return false;
     end
 
@@ -852,6 +955,10 @@ function Session:start(Options)
         locked = false,
     };
     applyRules(DB.SoftRes.Session, Options);
+
+    if (Replaced) then
+        self:replace(replacedID, Replaced);
+    end
 
     self:opened();
 
@@ -942,7 +1049,7 @@ function Session:changeRules(Options)
     return true;
 end
 
---- Run the session from now on, e.g. when the host left
+--- Run the session from now on, everyone keeps what they reserved
 ---
 ---@return boolean
 function Session:takeOver()
@@ -951,9 +1058,11 @@ function Session:takeOver()
     end
 
     local State = self:current();
+    self.TakenOver = { session = State.id, from = State.host, at = GetServerTime(), Changed = {}, };
     State.host = GL.User.fqn;
     State.createdBySelf = true;
 
+    DB.SoftRes.MetaData.revision = self:revision() + TAKE_OVER_REVISIONS;
     self:touch();
     self:applied();
     self:scheduleLock();
@@ -999,6 +1108,64 @@ function Session:close()
     if (self:isOpen()) then
         GL:sendChatMessage(L.CHAT["I closed the soft-reserve session"], "GROUP");
     end
+end
+
+--- We imported or started something else over someone's session: it's over for everyone, the host included
+---
+---@param listID string|nil
+---@param State table Their session
+---@return nil
+function Session:replace(listID, State)
+    if (GL:empty(listID) or GL:empty(State.id) or not GL.User.isInGroup or not SoftRes:userIsAllowedToBroadcast()) then
+        return;
+    end
+
+    self:rememberReplaced(State.id, GL.User.fqn);
+    self:sendReplaced(listID, State.id);
+end
+
+--- Someone who was offline can still have a replaced session and share it again, so we need to know which ones are over
+---
+---@param sessionID string
+---@param by string Who replaced it
+---@return nil
+function Session:rememberReplaced(sessionID, by)
+    local now = GetServerTime();
+    local Replaced = {};
+
+    for id, Entry in pairs(DB:get(REPLACED_KEY) or {}) do
+        if (Entry.at > now - REPLACED_EXPIRES_AFTER) then
+            Replaced[id] = Entry;
+        end
+    end
+
+    -- The highest rank counts
+    if (not Replaced[sessionID] or not self:outranks(Replaced[sessionID].by, by)) then
+        Replaced[sessionID] = { by = by, at = now, };
+    end
+
+    DB:set(REPLACED_KEY, Replaced);
+end
+
+--- Is this from a session that was replaced? It counts again once whoever replaced it no longer outranks the sender
+---
+---@param listID any
+---@param sessionID any
+---@param sender string
+---@return boolean
+function Session:wasReplaced(listID, sessionID, sender)
+    local Entry = (DB:get(REPLACED_KEY) or {})[tostring(sessionID or "")];
+
+    if (not Entry or not self:outranks(Entry.by, sender)) then
+        return false;
+    end
+
+    -- They missed it, tell them
+    if (GL:playerNamesMatch(Entry.by, GL.User.fqn)) then
+        self:sendReplaced(listID, sessionID, sender);
+    end
+
+    return true;
 end
 
 GL:registerForInit(Session, { "SoftRes", });

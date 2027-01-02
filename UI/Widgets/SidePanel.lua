@@ -25,6 +25,7 @@ end
 ---@return table
 function SidePanel:dock(Host, offsetY)
     self:SetParent(Host);
+    self:SetFrameLevel(Host:GetFrameLevel() + 1);
     self:ClearAllPoints();
     self:SetPoint("TOPLEFT", Host, "TOPRIGHT", UI:space("xs"), offsetY or 0);
 
@@ -81,20 +82,20 @@ function SidePanel:placeTitle()
     end
 
     self.Logo:ClearAllPoints();
-    self.Logo:SetPoint("LEFT", self, "TOPLEFT", left, y);
+    self.Logo:SetPoint("LEFT", self, "TOPLEFT", left, y + Window.titleY);
     self.Title:ClearAllPoints();
     self.Title:SetPoint("LEFT", self.Logo, "RIGHT", TITLE_GAP, 0);
     self.Title:SetPoint("RIGHT", self, "RIGHT", -8, 0);
 end
 
---- A small themed panel that sticks to a game frame (trade, loot): UI.SidePanel(TradeFrame):title("Gargul").
---- Add widgets to Panel.Body
+--- A small themed panel that sticks to a game frame (trade, loot): UI.SidePanel():title("Gargul").
+--- Add widgets to Panel.Body, then Panel:dock(TradeFrame)
 ---
----@param Host Frame
 ---@param globalName? string
 ---@return table
-function UI.SidePanel(Host, globalName)
-    local Frame = CreateFrame("Frame", globalName, Host);
+function UI.SidePanel(globalName)
+    -- Creating frames inside an open game window gets the gamepad's action bars blocked, dock() moves it there
+    local Frame = CreateFrame("Frame", globalName, UIParent);
 
     Frame:Hide();
     Frame:EnableMouse(true);

@@ -111,7 +111,7 @@ function StartSession:open()
         isHidden, note = Current.hideReserves, Current.note;
         description = L["Everyone keeps what they reserved, also when it's more than the new limit."];
     else
-        local isImported = SoftRes:available();
+        local isImported = Session:startsWithList();
 
         limit = isImported and Session:commonLimit() or GL.Settings:get("SoftRes.Session.maxReserves", 2);
         maxPerItem = GL.Settings:get("SoftRes.Session.maxPerItem", 1);
@@ -137,9 +137,10 @@ function StartSession:open()
     UI:flush();
 end
 
+---@param isConfirmed? boolean Ending someone else's session is fine
 ---@return nil
-function StartSession:save()
-    local isImported = SoftRes:available();
+function StartSession:save(isConfirmed)
+    local isImported = Session:startsWithList();
     local Options = {
         maxReserves = self.MaxReserves:getValue(),
         maxPerItem = self.MaxPerItem:getValue(),
@@ -151,8 +152,25 @@ function StartSession:save()
 
     -- The session can be gone by now, then there's nothing left to change
     if (self.isChanging) then
-        Session:changeRules(Options);
+        local wasLocked = Session:current() ~= nil and Session:current().locked;
+
+        if (Session:changeRules(Options) and wasLocked) then
+            GL.ItemDataManager:offerScan();
+        end
+
         self:close();
+        return;
+    end
+
+    local question = not isConfirmed and Session:canReplace() and Session:replaceQuestion() or nil;
+    if (question) then
+        GL.Interface.Dialogs.PopupDialog:open({
+            question = question,
+            OnYes = function ()
+                self:save(Session:replaceQuestion() == question); -- Asks again when it's about something else by now
+            end,
+        });
+
         return;
     end
 
@@ -171,6 +189,9 @@ function StartSession:save()
     self:close();
     GL.Interface.SoftRes.Importer:close();
     SoftRes:drawOverview();
+
+    -- Players whisper item names, a scan recognizes more of them. The session is open already
+    GL.ItemDataManager:offerScan();
 end
 
 ---@return nil

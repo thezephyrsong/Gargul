@@ -33,13 +33,27 @@ python Scripts/decode_bug_report.py Scripts/bug_report_input.txt --key Settings.
 **Other payload paths:**
 - `Errors` — recent Gargul Lua errors and blocked actions (message, stack, count, firstSeen/lastSeen, version; `source = "BugGrabber"` when read from BugGrabber)
 - `Context.Time` — `generatedAt` (server epoch), `localTime`, `realmTime`; use to place "it happened X ago" on a timeline
-- `Context.Client` — build, locale, region, Classic season ID, hardcore/self-found
+- `Context.Client` — build, locale, region, Classic season ID, hardcore/self-found, `gamepadEnabled` (gamepad support is on), `gamepadUI` (Forever's gamepad interface is on, the one that gets actions blocked). No `gamepadUI` at all means the report is from before it was added, not that they play without one
 - `Context.Group` / `Context.Instance` — group size, loot method, lead/assist/ML, instance and difficulty
 - `Context.Features` — comm trace on, active GDKP session, GML active, SoftRes/TMB metadata, active UI theme
 - `AddonData[name]` — `{ version, enabled, loaded, reason it couldn't load }`
 
 **Common settings paths:**
 - `Settings.AutoRoll.enabled` — Auto Roll on/off
-- `Settings.AutoRoll` — Full Auto Roll config (Profiles, ActiveProfileByChar, enabled)
+- `Settings.AutoRoll` — Auto Roll config of the active settings profile (enabled, activeProfile), not the rules
 - `Settings.Rolling` — Roll UI settings (closeAfterRoll, etc.)
-- `Settings.PackMule` — PackMule config
+- `Settings.PackMule` — PackMule config, not the rules
+
+**Shared settings** (not in reports from before they were added):
+- `SharedSettings.Rules.AutoRoll` / `SharedSettings.Rules.PackMule` — `{ name, data }` of the rules that were active
+- `SharedSettings.Overrides` — settings that only count for this character
+- `SharedSettings.Scales` — window scales by setting path
+- Item IDs are text keys (`"19019"`). Older reports pad them with nulls instead: position N in the list is item N
+
+Reports from v8 and older have their rules in `Settings.PackMule.Rules` and `Settings.AutoRoll.Profiles`, and window scales between the other settings. The import below leaves those out.
+
+`Settings.UI` is never in a report.
+
+## Using someone's settings in the game
+
+When the user wants their own settings to match a report ("import settings from this /gl bug"), don't edit SavedVariables. Point them to `/gl t` → Dev tools → Import bug report. It shows what differs and puts the settings in a new profile. Close on that tool removes it and brings their own settings back. Code: `Tests/Tools/BugReportImport.lua`.
